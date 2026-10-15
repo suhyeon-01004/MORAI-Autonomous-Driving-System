@@ -68,11 +68,11 @@ TEST(RoundaboutSuhyeon, CanEnterBehindPassedLeaderWhenFollowingGapIsLarge) {
   core.process(f.ego(1.4),status,f.objects(1.4,{1.2}),f.route);
   EXPECT_FALSE(stopped(core.process(f.ego(1.7),status,f.objects(1.7,{1.2}),f.route)));
 }
-TEST(RoundaboutSuhyeon, UnknownCirculatingVelocityKeepsEntryClosed) {
+TEST(RoundaboutSuhyeon, UnknownVehicleNearMergeKeepsEntryClosed) {
   Fixture f;pp::RoundaboutSuhyeon core(f.p,f.shared);interfaces::CompetitionVehicleStatus status;
-  core.process(f.ego(1),status,f.objects(1,{-1},false),f.route);
-  core.process(f.ego(1.3),status,f.objects(1.3,{-1},false),f.route);
-  auto objects=f.objects(1.7,{-1},false);objects.objects.front().id=99;
+  core.process(f.ego(1),status,f.objects(1,{-.2},false),f.route);
+  core.process(f.ego(1.3),status,f.objects(1.3,{-.2},false),f.route);
+  auto objects=f.objects(1.7,{-.2},false);objects.objects.front().id=99;
   EXPECT_TRUE(stopped(core.process(f.ego(1.7),status,objects,f.route)));
 }
 TEST(RoundaboutSuhyeon, EntryRequiresRealStopNotJustWaitingWhileRolling) {
@@ -163,4 +163,107 @@ TEST(RoundaboutSuhyeon, RejectsVehicleThatWouldOverlapLaterInCompleteEntry) {
   observe(1);observe(1.3);
   EXPECT_TRUE(stopped(observe(1.4)));
   EXPECT_TRUE(stopped(observe(1.7)));
+}
+
+TEST(RoundaboutSuhyeon, DistantUnknownObjectDoesNotVetoWholeCircle) {
+  Fixture f;pp::RoundaboutSuhyeon core(f.p,f.shared);interfaces::CompetitionVehicleStatus status;
+  auto observe=[&](double t){return core.process(f.ego(t),status,f.objects(t,{3.14},false),f.route);};
+  observe(1);observe(1.3);observe(1.4);EXPECT_FALSE(stopped(observe(1.7)));
+}
+TEST(RoundaboutSuhyeon, ChangedPartialBoxDoesNotInventOncomingVelocity) {
+  Fixture f;pp::RoundaboutSuhyeon core(f.p,f.shared);interfaces::CompetitionVehicleStatus status;
+  auto observe=[&](double time,double angle) {
+    auto objects=f.objects(time,{1.2,angle});
+    objects.objects.back().velocity_available=false;
+    return core.process(f.ego(time),status,objects,f.route);
+  };
+  observe(1,1.4);observe(1.3,1.1);observe(1.4,1.4);
+  EXPECT_FALSE(stopped(observe(1.7,1.1)));
+}
+#include <fstream>
+#include <cstdlib>
+#include <ros/serialization.h>
+namespace {
+template<class T> T replayRead(std::istream& stream) {
+  std::uint32_t length=0;stream.read(reinterpret_cast<char*>(&length),sizeof(length));
+  std::vector<std::uint8_t> bytes(length);stream.read(reinterpret_cast<char*>(bytes.data()),length);
+  ros::serialization::IStream input(bytes.data(),length);T message;ros::serialization::deserialize(input,message);return message;
+}
+}
+TEST(RoundaboutSuhyeon, RecordedPartialBoxDoesNotInterruptAcceptedEntry) {
+  const auto* filename=std::getenv("SUHYEON_ROUNDABOUT_REPLAY");
+  if(!filename)GTEST_SKIP()<<"Set SUHYEON_ROUNDABOUT_REPLAY to exported bag inputs";
+  const std::string root=NP_PACKAGE_DIR;
+  auto params=pp::loadRoundaboutSuhyeonParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/roundabout_suhyeon.yaml",root));
+  pp::SharedMap shared(pp::loadSharedMapParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/shared_map.yaml",root)));
+  pp::RoundaboutSuhyeon core(params,shared);std::ifstream stream(filename,std::ios::binary);ASSERT_TRUE(stream.good());
+  unsigned checked=0;bool entered=false;double time=0;
+  std::ofstream trace("/tmp/roundabout-bag-fixed-trace.csv");
+  while(stream.read(reinterpret_cast<char*>(&time),sizeof(time))) {
+    auto ego=replayRead<nav_msgs::Odometry>(stream);auto status=replayRead<interfaces::CompetitionVehicleStatus>(stream);
+    auto objects=replayRead<interfaces::Objects>(stream);auto recorded=replayRead<interfaces::Path>(stream);
+    lanelet::Points3d points;long id=10000000;
+    for(const auto& p:recorded.points)points.emplace_back(id++,p.pose.pose.position.x,p.pose.pose.position.y,p.pose.pose.position.z);
+    lanelet::Lanelet lane(9999998,lanelet::LineString3d(9999996,points),lanelet::LineString3d(9999997,points));
+    lane.setCenterline(lanelet::LineString3d(9999999,points));pp::Route route=lanelet::routing::LaneletPath({lane});
+    const auto path=core.process(ego,status,objects,route);
+    trace<<time<<","<<path.points.front().velocity<<"\n";
+    if(time>8.4 && time<9 && !stopped(path))entered=true;
+    if(time>=11.76 && time<11.95) {EXPECT_FALSE(stopped(path))<<"false partial-box stop at "<<time;++checked;}
+  }
+  EXPECT_TRUE(entered);EXPECT_GT(checked,0u);
+}
+
+TEST(RoundaboutSuhyeon, MovingLeaderInsideDesiredGapDoesNotCommandFullStop) {
+  Fixture f;pp::RoundaboutSuhyeon core(f.p,f.shared);interfaces::CompetitionVehicleStatus status;
+  auto objects=f.objects(1);interfaces::Object leader;leader.id=1;
+  leader.bbox_pose.position.y=-1.655;leader.bbox_pose.orientation.w=1;
+  leader.bbox_size.x=4;leader.bbox_size.y=1.8;leader.bbox_size.z=1.5;
+  leader.velocity_available=true;leader.velocity.y=3;objects.objects.push_back(leader);
+  EXPECT_GT(core.process(f.ego(1,-9),status,objects,f.route).points.front().velocity,0);
+}
+TEST(RoundaboutSuhyeon, FasterTrailingVehicleDoesNotCommandBrakingToYield) {
+  Fixture f;pp::RoundaboutSuhyeon core(f.p,f.shared);interfaces::CompetitionVehicleStatus status;
+  auto objects=f.objects(1);interfaces::Object follower;follower.id=1;
+  follower.bbox_pose.position.y=-16;follower.bbox_pose.orientation.w=1;
+  follower.bbox_size.x=4;follower.bbox_size.y=1.8;follower.bbox_size.z=1.5;
+  follower.velocity_available=true;follower.velocity.y=6;objects.objects.push_back(follower);
+  EXPECT_GT(core.process(f.ego(1,-9),status,objects,f.route).points.front().velocity,0);
+}
+TEST(RoundaboutSuhyeon, RecordedNpcFlowWithAdvancingEgoCompletesEntryWithoutStopCommands) {
+  const auto* filename=std::getenv("SUHYEON_ROUNDABOUT_REPLAY");
+  if(!filename)GTEST_SKIP()<<"Set SUHYEON_ROUNDABOUT_REPLAY to exported bag inputs";
+  const std::string root=NP_PACKAGE_DIR;
+  auto params=pp::loadRoundaboutSuhyeonParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/roundabout_suhyeon.yaml",root));
+  pp::SharedMap shared(pp::loadSharedMapParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/shared_map.yaml",root)));
+  // Recorded NPC world poses are replayed. Ego follows the Lanelet path exactly
+  // with a bounded launch/brake model; this does not simulate MPC or NPC reaction.
+  for(double launch_acceleration:{1.2,2.4}) {
+    pp::RoundaboutSuhyeon core(params,shared);std::ifstream stream(filename,std::ios::binary);ASSERT_TRUE(stream.good());
+    lanelet::BasicLineString3d line;lanelet::Points3d center;double time=0,previous=0,speed=0,station=0,first_go=-1;
+    unsigned checked=0;std::ofstream trace("/tmp/roundabout-advancing-ego-"+std::to_string(launch_acceleration)+".csv");
+    while(stream.read(reinterpret_cast<char*>(&time),sizeof(time))) {
+      auto ego=replayRead<nav_msgs::Odometry>(stream);auto status=replayRead<interfaces::CompetitionVehicleStatus>(stream);
+      auto objects=replayRead<interfaces::Objects>(stream);auto recorded=replayRead<interfaces::Path>(stream);
+      if(line.empty())for(const auto& point:recorded.points) {
+        const auto& p=point.pose.pose.position;line.push_back({p.x,p.y,p.z});center.emplace_back(2000000+center.size(),p.x,p.y,p.z);
+      }
+      const double dt=time-previous;station+=speed*dt;double remaining=station;std::size_t index=1;
+      for(;index+1<line.size();++index) {
+        const double length=(line[index]-line[index-1]).head<2>().norm();if(remaining<=length)break;remaining-=length;
+      }
+      const auto delta=(line[index]-line[index-1]).eval();const double length=delta.head<2>().norm();
+      const auto position=(line[index-1]+std::min(1.0,remaining/length)*delta).eval();const double yaw=std::atan2(delta.y(),delta.x());
+      ego.pose.pose.position.x=position.x();ego.pose.pose.position.y=position.y();ego.pose.pose.orientation.z=std::sin(yaw/2);ego.pose.pose.orientation.w=std::cos(yaw/2);
+      status.velocity_x_mps=speed;
+      lanelet::Lanelet lane(999998,lanelet::LineString3d(999996,center),lanelet::LineString3d(999997,center));lane.setCenterline(lanelet::LineString3d(999999,center));
+      pp::Route route=lanelet::routing::LaneletPath({lane});const auto path=core.process(ego,status,objects,route);const double target=path.points.front().velocity;
+      trace<<time<<","<<position.x()<<","<<position.y()<<","<<speed<<","<<target<<"\n";
+      if(first_go<0 && target>0)first_go=time;
+      if(first_go>=0 && station<50) {EXPECT_GT(target,0)<<"stop at "<<time<<" acceleration="<<launch_acceleration;++checked;}
+      const double acceleration=target>speed?launch_acceleration:3;
+      speed+=std::max(-acceleration*dt,std::min(acceleration*dt,target-speed));previous=time;
+    }
+    EXPECT_GT(first_go,0);EXPECT_LT(first_go,4);EXPECT_GT(station,25);EXPECT_GT(checked,50u);
+  }
 }

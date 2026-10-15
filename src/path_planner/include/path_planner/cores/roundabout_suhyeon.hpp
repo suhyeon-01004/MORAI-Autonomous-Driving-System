@@ -106,13 +106,24 @@ class RoundaboutSuhyeon {
       const auto projection=project(line,prediction.point);
       if(projection.station<=0.01 || projection.distance>p_.vehicle_half_width_m+o.bbox_size.y/2+p_.collision_margin_m)continue;
       const double gap=projection.station-p_.vehicle_front_m-o.bbox_size.x/2;
-      if(gap<=p_.following_gap_m)target=0;
+      if(gap<=0)target=0;
       else {
         const double lead=track.velocity_known?std::max(0.0,track.vx*std::cos(projection.yaw)+track.vy*std::sin(projection.yaw)):0;
-        target=std::min(target,std::max(0.0,lead+(gap-p_.following_gap_m-speed*p_.following_time_sec)/p_.following_time_sec));
+        target=std::min(target,std::max(0.0,lead+(gap-p_.following_gap_m)/p_.following_time_sec));
       }
     }
-    for(const auto& entry:tracks_) if(collision(line,speed,target,entry.second)) {target=0;break;}
+    for(const auto& entry:tracks_) {
+      const auto& track=entry.second;
+      const auto prediction=forecast(track,0);
+      const auto ahead=project(line,prediction.point);
+      // A following car catching our rear must not command us to brake.
+      // Check its present footprint, but do not stop to yield after committing.
+      const bool on_ring=prediction.distance<=p_.ring_match_distance_m+track.object.bbox_size.y/2;
+      const bool rear=phase_==Phase::Follow && on_ring
+          ? wrap(prediction.station-project(ring_,origin).station)>ring_length_/2
+          : ahead.station<=0.01;
+      if(collision(line,speed,target,track,rear?0.001:p_.collision_horizon_sec)) {target=0;break;}
+    }
     setSpeed(path,target);
     return path;
   }
@@ -164,7 +175,7 @@ class RoundaboutSuhyeon {
     text.text=phase_==Phase::Approach?"Roundabout: approach":phase_==Phase::Wait?"Roundabout: WAIT":phase_==Phase::Enter?"Roundabout: ENTER":"Roundabout: FOLLOW";
     if(phase_==Phase::Wait)text.text+="\n"+wait_reason_+" id="+std::to_string(blocking_id_)+
         "\nnext="+std::to_string(arrival_sec_)+"s need="+std::to_string(required_sec_)+"s";
-    motion_visualizer_.publish(text);
+    status_visualizer_.publish(text);
   }
 
   static void append(Line& line,const Point& point) {
@@ -234,11 +245,37 @@ class RoundaboutSuhyeon {
       if(track.velocity_known) {track.vx=object.velocity.x;track.vy=object.velocity.y;}
       if(found!=tracks_.end()) {
         if(stamp<=found->second.stamp)continue;
-        const double dt=stamp-found->second.stamp;
-        if(!track.velocity_known && dt>=0.05 && dt<=p_.track_expiry_sec) {
-          track.vx=(object.bbox_pose.position.x-found->second.object.bbox_pose.position.x)/dt;
-          track.vy=(object.bbox_pose.position.y-found->second.object.bbox_pose.position.y)/dt;
-          track.velocity_known=true;
+      }
+      // Partial LiDAR boxes can change their centroid by metres between frames.
+      // Borrow motion only from a nearby, directly measured vehicle track rather
+      // than differentiating that changing box into a fictitious oncoming car.
+      if(!track.velocity_known) {
+        double nearest=5.0;
+        for(const auto& entry:tracks_) {
+          const auto& neighbor=entry.second;
+          if(!neighbor.object.velocity_available || now-neighbor.stamp>p_.track_expiry_sec)continue;
+          const double distance=std::hypot(object.bbox_pose.position.x-neighbor.object.bbox_pose.position.x,
+              object.bbox_pose.position.y-neighbor.object.bbox_pose.position.y);
+          if(distance<nearest) {
+            nearest=distance;track.vx=neighbor.vx;track.vy=neighbor.vy;track.velocity_known=true;
+          }
+        }
+      }
+      if(!track.velocity_known) {
+        const Point position(object.bbox_pose.position.x,object.bbox_pose.position.y,object.bbox_pose.position.z);
+        const auto location=project(ring_,position);
+        if(location.distance<=p_.ring_match_distance_m+object.bbox_size.y/2) {
+          std::vector<double> flow;
+          for(const auto& candidate:objects.objects) {
+            if(!candidate.velocity_available)continue;
+            const auto q=project(ring_,{candidate.bbox_pose.position.x,candidate.bbox_pose.position.y,candidate.bbox_pose.position.z});
+            const double along=candidate.velocity.x*std::cos(q.yaw)+candidate.velocity.y*std::sin(q.yaw);
+            if(q.distance<=p_.ring_match_distance_m+candidate.bbox_size.y/2 && along>0.2)flow.push_back(along);
+          }
+          if(!flow.empty()) {
+            std::sort(flow.begin(),flow.end());const double speed=flow[flow.size()/2];
+            track.vx=speed*std::cos(location.yaw);track.vy=speed*std::sin(location.yaw);track.velocity_known=true;
+          }
         }
       }
       tracks_[object.id]=track;
@@ -261,11 +298,11 @@ class RoundaboutSuhyeon {
       if(q.distance>p_.ring_match_distance_m+o.bbox_size.y/2)continue;
       const double half=o.bbox_size.x/2;
       if(std::min(wrap(q.station-merge_station_),wrap(merge_station_-q.station))<half+p_.tail_clearance_m) {wait_reason_="vehicle near merge";blocking_id_=o.id;return false;}
-      if(!t.velocity_known) {wait_reason_="velocity pending";blocking_id_=o.id;return false;}
-      const double speed=t.vx*std::cos(q.yaw)+t.vy*std::sin(q.yaw);
-      if(std::abs(speed)<0.2)continue;
+      // Unknown motion away from the merge is not a veto on the entire circle.
+      // Its present footprint is still checked against the complete entry path.
+      const double speed=t.velocity_known?t.vx*std::cos(q.yaw)+t.vy*std::sin(q.yaw):0;
       const double distance=speed>0?wrap(merge_station_-q.station):wrap(q.station-merge_station_);
-      const double arrival=(distance-half)/std::abs(speed);
+      const double arrival=std::abs(speed)>0.2?(distance-half)/std::abs(speed):std::numeric_limits<double>::infinity();
       arrival_sec_=std::min(arrival_sec_,arrival);
       // A car reaching the merge before Ego is not necessarily a conflict:
       // it may already have passed when Ego arrives. Compare both footprints
@@ -320,6 +357,7 @@ class RoundaboutSuhyeon {
     return false;
   }
   node_pipeline::Visualizer<visualization_msgs::Marker> motion_visualizer_{"suhyeon_object_motion"};
+  node_pipeline::Visualizer<visualization_msgs::Marker> status_visualizer_{"roundabout_status"};
   std::string wait_reason_="observing";std::uint32_t blocking_id_=0;
   double required_sec_=0,arrival_sec_=std::numeric_limits<double>::infinity();
   RoundaboutSuhyeonParameters p_;Line ring_;double ring_length_=0,merge_station_=0;
