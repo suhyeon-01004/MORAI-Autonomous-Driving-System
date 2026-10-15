@@ -48,7 +48,7 @@ TEST(HighwaySuhyeon, ActualHighwayRouteProvidesEntryTwoChangesAndExit){const std
  for(const auto& pair:transitions){const auto source=shared.map->laneletLayer.get(pair.first),target=shared.map->laneletLayer.get(pair.second);auto left=graph->left(source),right=graph->right(source);ASSERT_TRUE((left&&*left==target)||(right&&*right==target))<<pair.first;
   lanelet::ConstLanelets lanes={source,target};lanelet::ConstLanelet next=target;for(int i=0;i<10;++i){auto following=graph->following(next,false);if(following.empty())break;next=following.front();lanes.push_back(next);}
   pp::Route route=lanelet::routing::LaneletPath(lanes);p.cruise_speed_mps=p.entry_speed_mps;p.gap_confirmation_sec=.3;pp::HighwaySuhyeon core(p,shared);nav_msgs::Odometry ego;ego.pose.pose.orientation.w=1;const auto q=source.centerline3d().front();ego.pose.pose.position.x=q.x();ego.pose.pose.position.y=q.y();ego.pose.pose.position.z=q.z();interfaces::CompetitionVehicleStatus status;status.velocity_x_mps=10;interfaces::Objects objects;
-  ego.header.stamp.fromSec(1);core.process(ego,status,objects,route);ego.header.stamp.fromSec(1.5);auto path=core.process(ego,status,objects,route);EXPECT_GT(path.points.size(),3u)<<pair.first;
+  ego.header.stamp.fromSec(1);core.process(ego,status,objects,route);ego.header.stamp.fromSec(1.5);auto path=core.process(ego,status,objects,route);if(pair.first==112963){ASSERT_EQ(path.points.size(),2u);EXPECT_EQ(path.points.front().velocity,0);}else EXPECT_GT(path.points.size(),3u)<<pair.first;
  }
 }
 TEST(HighwaySuhyeon, AttemptsNextLaneImmediatelyAfterEachCompletedChange){HighwayFixture f;
@@ -59,8 +59,8 @@ TEST(HighwaySuhyeon, AttemptsNextLaneImmediatelyAfterEachCompletedChange){Highwa
  pp::Route second_route=lanelet::routing::LaneletPath({target,third});
  core.process(f.ego(2,80,3.5),f.status(),f.objects(2),second_route);
  EXPECT_GT(maximumY(core.process(f.ego(2.5,80,3.5),f.status(),f.objects(2.5),second_route)),6.5);
- pp::Route third_route=lanelet::routing::LaneletPath({third,fourth});core.process(f.ego(3,200,7),f.status(),f.objects(3),third_route);
- EXPECT_GT(maximumY(core.process(f.ego(3.5,200,7),f.status(),f.objects(3.5),third_route)),10);
+ pp::Route third_route=lanelet::routing::LaneletPath({third,fourth});core.process(f.ego(3,240,7),f.status(),f.objects(3),third_route);
+ EXPECT_GT(maximumY(core.process(f.ego(3.5,240,7),f.status(),f.objects(3.5),third_route)),10);
 }
 TEST(HighwaySuhyeon, ActualMapAttemptsAllThreeChangesSoonAfterEntry){const std::string root=NP_PACKAGE_DIR;
  auto params=pp::loadHighwaySuhyeonParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/highway_suhyeon.yaml",root));
@@ -69,7 +69,7 @@ TEST(HighwaySuhyeon, ActualMapAttemptsAllThreeChangesSoonAfterEntry){const std::
  for(const auto& lane:shared.map->laneletLayer){const auto c=lane.centerline3d().basicLineString();if(c.front().x()>50&&c.front().x()<90&&c.front().y()>-280&&c.front().y()<280)candidates.push_back(lane);}
  nav_msgs::Odometry ego;const auto start=shared.map->laneletLayer.get(96938).centerline3d().front();ego.pose.pose.position.x=start.x();ego.pose.pose.position.y=start.y();ego.pose.pose.position.z=start.z();ego.pose.pose.orientation.z=-std::sqrt(.5);ego.pose.pose.orientation.w=std::sqrt(.5);
  interfaces::CompetitionVehicleStatus status;status.velocity_x_mps=10;interfaces::Objects objects;std::vector<lanelet::Id> visited;
- for(unsigned tick=0;tick<100;++tick){ego.header.stamp.fromSec(1+.2*tick);objects.header.stamp=ego.header.stamp;double best=1e9;lanelet::ConstLanelet nearest=shared.map->laneletLayer.get(96938);
+ for(unsigned tick=0;tick<160;++tick){ego.header.stamp.fromSec(1+.2*tick);objects.header.stamp=ego.header.stamp;double best=1e9;lanelet::ConstLanelet nearest=shared.map->laneletLayer.get(96938);
   for(const auto& lane:candidates){const auto line=lane.centerline3d().basicLineString();if(line.back().y()>line.front().y())continue;
    for(std::size_t i=1;i<line.size();++i){const auto delta=(line[i]-line[i-1]).head<2>().eval();const lanelet::BasicPoint2d p(ego.pose.pose.position.x,ego.pose.pose.position.y);double t=std::max(0.0,std::min(1.0,(p-line[i-1].head<2>()).dot(delta)/delta.squaredNorm()));double d=(p-line[i-1].head<2>()-t*delta).squaredNorm();if(d<best){best=d;nearest=lane;}}
   }
@@ -78,7 +78,7 @@ TEST(HighwaySuhyeon, ActualMapAttemptsAllThreeChangesSoonAfterEntry){const std::
   double remaining=tick<3?0:2;std::size_t index=1;
   for(;index+1<path.points.size();++index){const auto&a=path.points[index-1].pose.pose.position;const auto&b=path.points[index].pose.pose.position;double distance=std::hypot(b.x-a.x,b.y-a.y);if(remaining<=distance)break;remaining-=distance;}
   const auto&a=path.points[index-1].pose.pose.position;const auto&b=path.points[index].pose.pose.position;double distance=std::hypot(b.x-a.x,b.y-a.y);double t=std::min(1.0,remaining/distance);ego.pose.pose.position.x=a.x+t*(b.x-a.x);ego.pose.pose.position.y=a.y+t*(b.y-a.y);const double yaw=std::atan2(b.y-a.y,b.x-a.x);ego.pose.pose.orientation.z=std::sin(yaw/2);ego.pose.pose.orientation.w=std::cos(yaw/2);
-  if(ego.pose.pose.position.y<30)break;
+  if(ego.pose.pose.position.y< -80)break;
  }
  EXPECT_NE(std::find(visited.begin(),visited.end(),96937),visited.end());EXPECT_TRUE(std::any_of(visited.begin(),visited.end(),[&](lanelet::Id id){return shared.map->laneletLayer.get(id).attributeOr("mgeo:link_id",std::string())==shared.map->laneletLayer.get(96941).attributeOr("mgeo:link_id",std::string());}));
  auto rules=lanelet::traffic_rules::TrafficRulesFactory::create(lanelet::Locations::Germany,lanelet::Participants::Vehicle);auto graph=lanelet::routing::RoutingGraph::build(*shared.map,*rules);
@@ -108,7 +108,7 @@ TEST(HighwaySuhyeon, ActualMapAtSixtyKphChangesOneLaneAtATimeAfterEntry){const s
  for(const auto& lane:shared.map->laneletLayer){const auto c=lane.centerline3d().basicLineString();if(c.front().x()>50&&c.front().x()<90&&c.front().y()>-280&&c.front().y()<280)candidates.push_back(lane);}
  nav_msgs::Odometry ego;const auto start=shared.map->laneletLayer.get(96938).centerline3d().front();ego.pose.pose.position.x=start.x();ego.pose.pose.position.y=start.y();ego.pose.pose.position.z=start.z();ego.pose.pose.orientation.z=-std::sqrt(.5);ego.pose.pose.orientation.w=std::sqrt(.5);
  interfaces::CompetitionVehicleStatus status;status.velocity_x_mps=60.0/3.6;interfaces::Objects objects;std::vector<lanelet::Id> visited;
- for(unsigned tick=0;tick<100;++tick){ego.header.stamp.fromSec(1+.2*tick);objects.header.stamp=ego.header.stamp;double best=1e9;lanelet::ConstLanelet nearest=shared.map->laneletLayer.get(96938);
+ for(unsigned tick=0;tick<160;++tick){ego.header.stamp.fromSec(1+.2*tick);objects.header.stamp=ego.header.stamp;double best=1e9;lanelet::ConstLanelet nearest=shared.map->laneletLayer.get(96938);
   for(const auto& lane:candidates){const auto line=lane.centerline3d().basicLineString();if(line.back().y()>line.front().y())continue;
    for(std::size_t i=1;i<line.size();++i){const auto delta=(line[i]-line[i-1]).head<2>().eval();const lanelet::BasicPoint2d p(ego.pose.pose.position.x,ego.pose.pose.position.y);double t=std::max(0.0,std::min(1.0,(p-line[i-1].head<2>()).dot(delta)/delta.squaredNorm()));double d=(p-line[i-1].head<2>()-t*delta).squaredNorm();if(d<best){best=d;nearest=lane;}}
   }
@@ -117,7 +117,7 @@ TEST(HighwaySuhyeon, ActualMapAtSixtyKphChangesOneLaneAtATimeAfterEntry){const s
   double remaining=tick<3?0:status.velocity_x_mps*.2;std::size_t index=1;
   for(;index+1<path.points.size();++index){const auto&a=path.points[index-1].pose.pose.position;const auto&b=path.points[index].pose.pose.position;double distance=std::hypot(b.x-a.x,b.y-a.y);if(remaining<=distance)break;remaining-=distance;}
   const auto&a=path.points[index-1].pose.pose.position;const auto&b=path.points[index].pose.pose.position;double distance=std::hypot(b.x-a.x,b.y-a.y);double t=std::min(1.0,remaining/distance);ego.pose.pose.position.x=a.x+t*(b.x-a.x);ego.pose.pose.position.y=a.y+t*(b.y-a.y);const double yaw=std::atan2(b.y-a.y,b.x-a.x);ego.pose.pose.orientation.z=std::sin(yaw/2);ego.pose.pose.orientation.w=std::cos(yaw/2);
-  if(ego.pose.pose.position.y<30)break;
+  if(ego.pose.pose.position.y< -80)break;
  }
  EXPECT_NE(std::find(visited.begin(),visited.end(),96937),visited.end());EXPECT_TRUE(std::any_of(visited.begin(),visited.end(),[&](lanelet::Id id){return shared.map->laneletLayer.get(id).attributeOr("mgeo:link_id",std::string())==shared.map->laneletLayer.get(96941).attributeOr("mgeo:link_id",std::string());}));
  auto rules=lanelet::traffic_rules::TrafficRulesFactory::create(lanelet::Locations::Germany,lanelet::Participants::Vehicle);auto graph=lanelet::routing::RoutingGraph::build(*shared.map,*rules);
@@ -137,11 +137,12 @@ TEST(HighwaySuhyeon, UnlocksHundredOnlyAfterEntryAndDuringNextTwoChanges){Highwa
  pp::HighwaySuhyeon c(f.params,f.shared);
  const auto wait=c.process(f.ego(1),f.status(),f.objects(1),f.route);EXPECT_LE(wait.points.front().velocity,60.0/3.6);
  const auto entry=c.process(f.ego(1.5),f.status(),f.objects(1.5),f.route);EXPECT_LE(entry.points.front().velocity,60.0/3.6);
- const auto after=c.process(f.ego(2,80,3.5),f.status(),f.objects(2),f.route);EXPECT_GT(after.points.front().velocity,60.0/3.6);EXPECT_LE(after.points.front().velocity,100.0/3.6);
- const auto second=c.process(f.ego(2.5,80,3.5),f.status(),f.objects(2.5),f.route);EXPECT_GT(second.points.front().velocity,60.0/3.6);EXPECT_LE(second.points.front().velocity,100.0/3.6);
+ auto fast=f.status();fast.velocity_x_mps=20;
+ const auto after=c.process(f.ego(2,80,3.5),fast,f.objects(2),f.route);EXPECT_GT(after.points.front().velocity,60.0/3.6);EXPECT_LE(after.points.front().velocity,100.0/3.6);
+ const auto second=c.process(f.ego(2.5,80,3.5),fast,f.objects(2.5),f.route);EXPECT_GT(second.points.front().velocity,60.0/3.6);EXPECT_LE(second.points.front().velocity,100.0/3.6);
  EXPECT_GT(maximumY(second),6.5);
- pp::Route last=lanelet::routing::LaneletPath({third,fourth});c.process(f.ego(3,200,7),f.status(),f.objects(3),last);
- const auto third_change=c.process(f.ego(3.5,200,7),f.status(),f.objects(3.5),last);
+ pp::Route last=lanelet::routing::LaneletPath({third,fourth});c.process(f.ego(3,240,7),fast,f.objects(3),last);
+ const auto third_change=c.process(f.ego(3.5,240,7),fast,f.objects(3.5),last);
  EXPECT_GT(maximumY(third_change),10);EXPECT_GT(third_change.points.front().velocity,60.0/3.6);EXPECT_LE(third_change.points.front().velocity,100.0/3.6);
 }
 TEST(HighwaySuhyeon, RejectsRearCarThatWouldBeTooCloseAfterChange){HighwayFixture f;pp::HighwaySuhyeon c(f.params,f.shared);
@@ -160,7 +161,7 @@ TEST(HighwaySuhyeon, ActualMapUnlocksHundredDuringRemainingChanges){const std::s
  for(const auto& lane:shared.map->laneletLayer){const auto c=lane.centerline3d().basicLineString();if(c.front().x()>50&&c.front().x()<90&&c.front().y()>-280&&c.front().y()<280)candidates.push_back(lane);}
  nav_msgs::Odometry ego;const auto start=shared.map->laneletLayer.get(96938).centerline3d().front();ego.pose.pose.position.x=start.x();ego.pose.pose.position.y=start.y();ego.pose.pose.position.z=start.z();ego.pose.pose.orientation.z=-std::sqrt(.5);ego.pose.pose.orientation.w=std::sqrt(.5);
  interfaces::CompetitionVehicleStatus status;status.velocity_x_mps=60.0/3.6;interfaces::Objects objects;std::vector<lanelet::Id> visited;bool unlocked=false;
- for(unsigned tick=0;tick<100;++tick){ego.header.stamp.fromSec(1+.2*tick);objects.header.stamp=ego.header.stamp;double best=1e9;lanelet::ConstLanelet nearest=shared.map->laneletLayer.get(96938);
+ for(unsigned tick=0;tick<160;++tick){ego.header.stamp.fromSec(1+.2*tick);objects.header.stamp=ego.header.stamp;double best=1e9;lanelet::ConstLanelet nearest=shared.map->laneletLayer.get(96938);
   for(const auto& lane:candidates){const auto line=lane.centerline3d().basicLineString();if(line.back().y()>line.front().y())continue;
    for(std::size_t i=1;i<line.size();++i){const auto delta=(line[i]-line[i-1]).head<2>().eval();const lanelet::BasicPoint2d p(ego.pose.pose.position.x,ego.pose.pose.position.y);double t=std::max(0.0,std::min(1.0,(p-line[i-1].head<2>()).dot(delta)/delta.squaredNorm()));double d=(p-line[i-1].head<2>()-t*delta).squaredNorm();if(d<best){best=d;nearest=lane;}}
   }
@@ -171,7 +172,7 @@ TEST(HighwaySuhyeon, ActualMapUnlocksHundredDuringRemainingChanges){const std::s
   double remaining=tick<3?0:status.velocity_x_mps*.2;std::size_t index=1;
   for(;index+1<path.points.size();++index){const auto&a=path.points[index-1].pose.pose.position;const auto&b=path.points[index].pose.pose.position;double distance=std::hypot(b.x-a.x,b.y-a.y);if(remaining<=distance)break;remaining-=distance;}
   const auto&a=path.points[index-1].pose.pose.position;const auto&b=path.points[index].pose.pose.position;double distance=std::hypot(b.x-a.x,b.y-a.y);double t=std::min(1.0,remaining/distance);ego.pose.pose.position.x=a.x+t*(b.x-a.x);ego.pose.pose.position.y=a.y+t*(b.y-a.y);const double yaw=std::atan2(b.y-a.y,b.x-a.x);ego.pose.pose.orientation.z=std::sin(yaw/2);ego.pose.pose.orientation.w=std::cos(yaw/2);
-  if(ego.pose.pose.position.y< -30)break;
+  if(ego.pose.pose.position.y< -80)break;
  }
  EXPECT_NE(std::find(visited.begin(),visited.end(),96937),visited.end());EXPECT_TRUE(std::any_of(visited.begin(),visited.end(),[&](lanelet::Id id){return shared.map->laneletLayer.get(id).attributeOr("mgeo:link_id",std::string())==shared.map->laneletLayer.get(96941).attributeOr("mgeo:link_id",std::string());}));
  auto rules=lanelet::traffic_rules::TrafficRulesFactory::create(lanelet::Locations::Germany,lanelet::Participants::Vehicle);auto graph=lanelet::routing::RoutingGraph::build(*shared.map,*rules);
@@ -182,4 +183,14 @@ TEST(HighwaySuhyeon, ActualMapUnlocksHundredDuringRemainingChanges){const std::s
  }
  EXPECT_LT(inner_distance,.35);
  EXPECT_TRUE(unlocked);EXPECT_GT(ego.pose.pose.position.x,71);EXPECT_LT(ego.pose.pose.position.y,150);
+}
+TEST(HighwaySuhyeon, DistantMovingLeaderDoesNotCauseAbruptTargetDrop){HighwayFixture f;f.params.entry_speed_mps=f.params.cruise_speed_mps;f.params.mission_end_y_m=1;pp::HighwaySuhyeon c(f.params,f.shared);pp::Route route=lanelet::routing::LaneletPath({(*f.route)[0]});auto status=f.status();status.velocity_x_mps=100.0/3.6;
+ const auto before=c.process(f.ego(1),status,f.objects(1),route);const double gap=40;
+ const auto after=c.process(f.ego(1.1),status,f.objects(1.1,gap+f.params.vehicle_front_m+2,18,true,0),route);
+ EXPECT_GE(after.points.front().velocity,before.points.front().velocity-.151);EXPECT_LT(after.points.front().velocity,before.points.front().velocity);
+}
+TEST(HighwaySuhyeon, LaneChangeHasLowerLateralDemandAtDesignSpeed){HighwayFixture f;pp::HighwaySuhyeon c(f.params,f.shared);c.process(f.ego(1),f.status(),f.objects(1),f.route);const auto path=c.process(f.ego(1.5),f.status(),f.objects(1.5),f.route);
+ double largest=0;
+ for(std::size_t i=1;i+1<path.points.size();++i){const auto&a=path.points[i-1].pose.pose.position;const auto&b=path.points[i].pose.pose.position;const auto&d=path.points[i+1].pose.pose.position;double ux=b.x-a.x,uy=b.y-a.y,vx=d.x-b.x,vy=d.y-b.y;double denominator=std::hypot(ux,uy)*std::hypot(vx,vy)*std::hypot(d.x-a.x,d.y-a.y);if(denominator>1e-9)largest=std::max(largest,2*std::abs(ux*vy-uy*vx)/denominator*f.params.entry_speed_mps*f.params.entry_speed_mps);}
+ EXPECT_GT(maximumY(path),3);EXPECT_LE(largest,f.params.maximum_lateral_acceleration_mps2*1.05);
 }

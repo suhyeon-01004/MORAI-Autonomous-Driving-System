@@ -46,6 +46,10 @@ inline HighwaySuhyeonParameters loadHighwaySuhyeonParameters(const node_pipeline
   if(!std::isfinite(p.stopping_deceleration_mps2) || p.stopping_deceleration_mps2<=0)throw std::invalid_argument("invalid highway stopping_deceleration_mps2");
   p.stop_buffer_m=reader.number("stop_buffer_m");
   if(!std::isfinite(p.stop_buffer_m) || p.stop_buffer_m<=0)throw std::invalid_argument("invalid highway stop_buffer_m");
+  p.acc_acceleration_mps2=reader.number("acc_acceleration_mps2");
+  p.acc_deceleration_mps2=reader.number("acc_deceleration_mps2");
+  if(!std::isfinite(p.acc_acceleration_mps2) || p.acc_acceleration_mps2<=0 ||
+      !std::isfinite(p.acc_deceleration_mps2) || p.acc_deceleration_mps2<=0)throw std::invalid_argument("invalid ACC acceleration bounds");
   p.entry_speed_mps=reader.number("entry_speed_mps");
   if(!std::isfinite(p.entry_speed_mps) || p.entry_speed_mps<=0)throw std::invalid_argument("invalid highway entry_speed_mps");
   p.rear_headway_sec=reader.number("rear_headway_sec");

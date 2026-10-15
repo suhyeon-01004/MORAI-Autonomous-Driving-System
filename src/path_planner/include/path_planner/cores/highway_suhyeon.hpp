@@ -16,14 +16,15 @@
 namespace path_planner {
 struct HighwaySuhyeonParameters {
   double local_path_length_m=120,sample_step_m=.5,cruise_speed_mps=100.0/3.6;
-  double transition_length_m=35,maximum_curvature_per_m=.12,maximum_lateral_acceleration_mps2=1.5;
+  double transition_length_m=35,maximum_curvature_per_m=.12,maximum_lateral_acceleration_mps2=1.0;
   double maximum_lane_offset_m=6,maximum_join_gap_m=1.5;
   double vehicle_front_m=3.845008,vehicle_rear_m=.79,vehicle_half_width_m=1.080418;
   double front_gap_m=8,rear_gap_m=15,gap_confirmation_sec=.5;
   double entry_speed_mps=60.0/3.6,highway_end_y_m=-332.6;
   double rear_headway_sec=1,rear_clear_sec=2;
   double mission_end_y_m=-245;unsigned mission_change_count=3;
-  double completion_lateral_m=.35,completion_heading_rad=.2;
+  double completion_lateral_m=.2,completion_heading_rad=.05;
+  double acc_acceleration_mps2=1,acc_deceleration_mps2=1.5;
   double following_gap_m=8,following_time_sec=1,stopping_deceleration_mps2=3,stop_buffer_m=3;
 };
 class HighwaySuhyeon {
@@ -148,10 +149,10 @@ class HighwaySuhyeon {
     }
     return true;
   }
-  void follow(Message& path,const interfaces::Objects& objects,double,double now) const {
+  void follow(Message& path,const interfaces::Objects& objects,double speed,double now) {
     for(auto& point:path.points){point.velocity=active_limit_mps_;point.acceleration=0;}
     const auto origin=coordinate(path,path.points.front().pose.pose.position.x,path.points.front().pose.pose.position.y);
-    double target=active_limit_mps_;
+    double target=active_limit_mps_,deceleration=parameters_.acc_deceleration_mps2;bool immediate_stop=false;
     for(const auto& object:objects.objects) {
       const auto q=coordinate(path,object.bbox_pose.position.x,object.bbox_pose.position.y);
       const double angle=headingOf(object.bbox_pose)-q.yaw;
@@ -164,7 +165,18 @@ class HighwaySuhyeon {
       // Ego speed again and turning a moving leader into a zero-speed request.
       const double desired=gap<=0?0:std::max(0.0,(lead+(gap-parameters_.following_gap_m)/parameters_.following_time_sec)/2);
       target=std::min(target,desired);
+      const double closing=std::max(0.0,speed-lead);
+      deceleration=std::max(deceleration,std::min(parameters_.stopping_deceleration_mps2,
+          closing*closing/(2*std::max(1.0,gap-parameters_.stop_buffer_m))));
+      if(gap<=parameters_.stop_buffer_m ||
+          (gap<=parameters_.following_gap_m && (!object.velocity_available || lead<.5)))immediate_stop=true;
     }
+    const double dt=last_follow_sec_<0?0:std::max(0.0,std::min(.2,now-last_follow_sec_));
+    if(previous_target_mps_<0)previous_target_mps_=std::min(speed,active_limit_mps_);
+    if(immediate_stop)target=0;
+    else if(target<previous_target_mps_)target=std::max(target,std::min(previous_target_mps_,speed)-deceleration*dt);
+    else target=std::min(target,std::max(previous_target_mps_,std::min(speed,target))+parameters_.acc_acceleration_mps2*dt);
+    target=std::min(target,active_limit_mps_);previous_target_mps_=target;last_follow_sec_=now;
     for(auto& point:path.points)point.velocity=target;
   }
   void publishStatus(const nav_msgs::Odometry& ego,const std::string& mode) {
@@ -449,6 +461,7 @@ class HighwaySuhyeon {
     if(found==centerlines_.end())found=centerlines_.emplace(key,lane.centerline3d().basicLineString()).first;
     return found->second;
   }
+  double previous_target_mps_=-1,last_follow_sec_=-1;
   HighwaySuhyeonParameters parameters_;double planning_length_m_,planning_speed_mps_=0,maneuver_speed_mps_=0,active_limit_mps_=0;
   lanelet::traffic_rules::TrafficRulesPtr rules_;lanelet::routing::RoutingGraphUPtr graph_;
   std::map<std::pair<lanelet::Id,bool>,lanelet::BasicLineString3d> centerlines_;
