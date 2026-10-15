@@ -1,3 +1,5 @@
+# Set 0 to disable the temporary MPC reference history trial.
+reference_history_length_m: 4.0
 minimum_control_dt_sec: 0.005
 maximum_control_dt_sec: 0.1
 lateral:

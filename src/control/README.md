@@ -25,7 +25,7 @@ MPC의 모델 속도 제약과 페달·조향 제약은 Core 계산에 적용한
 ## 실행과 설정
 
 `launch.sh`는 ROS·워크스페이스 환경을 준비하고 이 노드만 실행한다.
-전체 bringup은 루트 `run.sh`를 사용한다. 20 Hz 주기로 조립한 입력으로 계산·발행한다.
+전체 bringup은 루트 `run.sh`를 사용한다. 30 Hz 주기로 조립한 입력으로 계산·발행한다.
 기본 Core의 파라미터는 `config/control/parameters/morai_mpc.yaml`에서 설정하고 노드를 재시작해 반영한다.
 횡방향은 qpOASES 기반 MPC, 종방향은 OSQP 기반 MPC를 사용한다.
 계산 간격은 경로 stamp 차이이며 첫 호출은 `lateral.ctrl_period`를 사용하고,

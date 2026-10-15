@@ -23,6 +23,9 @@ inline void nonnegative(std::initializer_list<double> values) {
 }  // namespace
 
 inline void validateParameters(const Parameters& parameters) {
+  if (!std::isfinite(parameters.reference_history_length_m) ||
+      parameters.reference_history_length_m < 0 || parameters.reference_history_length_m > 10)
+    throw std::invalid_argument("reference_history_length_m must be between 0 and 10 m");
   const auto& p = parameters.lateral;
   const auto& s = parameters.steering_prediction;
   parameter_detail::positive({p.ctrl_period, p.traj_resample_dist, p.vehicle_model_wheelbase,
@@ -107,6 +110,8 @@ namespace control {
 inline autoware_ai_mpc::Parameters loadMoraiMpcParameters(const node_pipeline::ParamReader& params) {
   using autoware_ai_mpc::Parameters;
   Parameters p;
+  if (params.has("reference_history_length_m"))
+    p.reference_history_length_m = params.number("reference_history_length_m");
   p.minimum_control_dt_sec = params.number("minimum_control_dt_sec");
   p.maximum_control_dt_sec = params.number("maximum_control_dt_sec");
   p.lateral.ctrl_period = params.number("lateral/ctrl_period");
