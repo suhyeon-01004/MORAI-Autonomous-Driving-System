@@ -63,27 +63,27 @@ prediction:
       core: prediction_pass_through.hpp
 local:
   section_core_map:
-    "0": frenet_path.hpp
-    "1": frenet_path.hpp
-    "2": frenet_path.hpp
-    "3": frenet_path.hpp
-    "4": hybrid_astar.hpp
-    "5": hybrid_astar.hpp
-    "6": hybrid_astar.hpp
-    "7": frenet_path.hpp
-    "8": frenet_path.hpp
-    "9": roundabout_merge.hpp
-    "10": frenet_path.hpp
-    "11": frenet_speed_path.hpp
-    "12": frenet_speed_path.hpp
-    "13": frenet_path.hpp
-    "14": frenet_path.hpp
-    "15": frenet_path.hpp
-    "16": frenet_path.hpp
+    "0": rddf_core.hpp
+    "1": rddf_core.hpp
+    "2": rddf_core.hpp
+    "3": rddf_core.hpp
+    "4": rddf_core.hpp
+    "5": rddf_core.hpp
+    "6": rddf_core.hpp
+    "7": rddf_core.hpp
+    "8": rddf_core.hpp
+    "9": rddf_core.hpp
+    "10": rddf_core.hpp
+    "11": rddf_core.hpp
+    "12": rddf_core.hpp
+    "13": rddf_core.hpp
+    "14": rddf_core.hpp
+    "15": rddf_core.hpp
+    "16": rddf_core.hpp
   health_core_map:
     - when: [{input: objects, issue: Missing}]
       priority: 110
-      core: frenet_path.hpp
+      core: rddf_core.hpp
     - when: [{input: predictions, issue: Missing}]
       priority: 100
-      core: frenet_path.hpp
+      core: rddf_core.hpp
