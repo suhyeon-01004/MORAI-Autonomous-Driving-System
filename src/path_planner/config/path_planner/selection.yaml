@@ -40,50 +40,44 @@ global:
   health_core_map: []
 prediction:
   section_core_map:
-    "0": core_prediction.hpp
-    "1": core_prediction.hpp
-    "2": core_prediction.hpp
-    "3": core_prediction.hpp
-    "4": core_prediction.hpp
-    "5": core_prediction.hpp
-    "6": core_prediction.hpp
-    "7": core_prediction.hpp
-    "8": core_prediction.hpp
-    "9": npc_history_prediction.hpp
-    "10": core_prediction.hpp
-    "11": core_prediction.hpp
-    "12": core_prediction.hpp
-    "13": core_prediction.hpp
-    "14": core_prediction.hpp
-    "15": core_prediction.hpp
-    "16": core_prediction.hpp
+    "0": suhyeon_input_bridge.hpp
+    "1": suhyeon_input_bridge.hpp
+    "2": suhyeon_input_bridge.hpp
+    "3": suhyeon_input_bridge.hpp
+    "4": suhyeon_input_bridge.hpp
+    "5": suhyeon_input_bridge.hpp
+    "6": suhyeon_input_bridge.hpp
+    "7": suhyeon_input_bridge.hpp
+    "8": suhyeon_input_bridge.hpp
+    "9": suhyeon_input_bridge.hpp
+    "10": suhyeon_input_bridge.hpp
+    "11": suhyeon_input_bridge.hpp
+    "12": suhyeon_input_bridge.hpp
+    "13": suhyeon_input_bridge.hpp
+    "14": suhyeon_input_bridge.hpp
+    "15": suhyeon_input_bridge.hpp
+    "16": suhyeon_input_bridge.hpp
   health_core_map:
     - when: [{input: objects, issue: Missing}]
       priority: 100
       core: prediction_pass_through.hpp
 local:
   section_core_map:
-    "0": frenet_path.hpp
-    "1": frenet_path.hpp
-    "2": frenet_path.hpp
-    "3": frenet_path.hpp
-    "4": hybrid_astar.hpp
-    "5": hybrid_astar.hpp
-    "6": hybrid_astar.hpp
-    "7": frenet_path.hpp
-    "8": frenet_path.hpp
-    "9": roundabout_merge.hpp
-    "10": frenet_path.hpp
-    "11": frenet_speed_path.hpp
-    "12": frenet_speed_path.hpp
-    "13": frenet_path.hpp
-    "14": frenet_path.hpp
-    "15": frenet_path.hpp
-    "16": frenet_path.hpp
-  health_core_map:
-    - when: [{input: objects, issue: Missing}]
-      priority: 110
-      core: frenet_path.hpp
-    - when: [{input: predictions, issue: Missing}]
-      priority: 100
-      core: frenet_path.hpp
+    "0": path_planner_suhyeon.hpp
+    "1": path_planner_suhyeon.hpp
+    "2": path_planner_suhyeon.hpp
+    "3": path_planner_suhyeon.hpp
+    "4": path_planner_suhyeon.hpp
+    "5": path_planner_suhyeon.hpp
+    "6": path_planner_suhyeon.hpp
+    "7": path_planner_suhyeon.hpp
+    "8": path_planner_suhyeon.hpp
+    "9": path_planner_suhyeon.hpp
+    "10": path_planner_suhyeon.hpp
+    "11": path_planner_suhyeon.hpp
+    "12": path_planner_suhyeon.hpp
+    "13": path_planner_suhyeon.hpp
+    "14": path_planner_suhyeon.hpp
+    "15": path_planner_suhyeon.hpp
+    "16": path_planner_suhyeon.hpp
+  health_core_map: []
