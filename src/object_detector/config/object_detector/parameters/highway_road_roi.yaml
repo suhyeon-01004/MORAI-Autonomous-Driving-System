@@ -1,6 +1,6 @@
 map_file: ../map/kcity_lanelet2_suhyeon.osm
 forward_distance_m: 100
-backward_distance_m: 60
+backward_distance_m: 100
 lateral_distance_m: 15
 left_inflation_m: 0
 right_inflation_m: 0

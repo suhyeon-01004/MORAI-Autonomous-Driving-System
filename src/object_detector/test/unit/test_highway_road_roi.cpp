@@ -128,3 +128,7 @@ TEST(HighwayRoadRoi, SeesRearAcrossLaneletSeam) {
   const auto output=std::get<0>(core.process(cloud({{-40,4,1},{20,4,1}}),{},pose(5)));
   EXPECT_EQ((std::vector<float>{0,1}),indices(output));
 }
+TEST(HighwayRoadRoi, ExtendedRearReachIncludesNinetyMetres){RoadMap road;road.straight(-150,150,2,-2);road.straight(-150,150,6,2);
+ auto p=parameters(road,100);p.backward_distance_m=100;pkg::HighwayRoadRoi core(p);
+ EXPECT_EQ((std::vector<float>{0}),indices(std::get<0>(core.process(cloud({{-90,4,1},{-101,4,1}}),{},pose()))));
+}

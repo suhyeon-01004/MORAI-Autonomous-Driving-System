@@ -46,6 +46,14 @@ inline HighwaySuhyeonParameters loadHighwaySuhyeonParameters(const node_pipeline
   if(!std::isfinite(p.stopping_deceleration_mps2) || p.stopping_deceleration_mps2<=0)throw std::invalid_argument("invalid highway stopping_deceleration_mps2");
   p.stop_buffer_m=reader.number("stop_buffer_m");
   if(!std::isfinite(p.stop_buffer_m) || p.stop_buffer_m<=0)throw std::invalid_argument("invalid highway stop_buffer_m");
+  p.entry_speed_mps=reader.number("entry_speed_mps");
+  if(!std::isfinite(p.entry_speed_mps) || p.entry_speed_mps<=0)throw std::invalid_argument("invalid highway entry_speed_mps");
+  p.rear_headway_sec=reader.number("rear_headway_sec");
+  if(!std::isfinite(p.rear_headway_sec) || p.rear_headway_sec<=0)throw std::invalid_argument("invalid highway rear_headway_sec");
+  p.rear_clear_sec=reader.number("rear_clear_sec");
+  if(!std::isfinite(p.rear_clear_sec) || p.rear_clear_sec<=0)throw std::invalid_argument("invalid highway rear_clear_sec");
+  p.highway_end_y_m=reader.number("highway_end_y_m");
+  if(!std::isfinite(p.highway_end_y_m))throw std::invalid_argument("invalid highway end");
   p.mission_end_y_m=reader.number("mission_end_y_m");
   if(!std::isfinite(p.mission_end_y_m))throw std::invalid_argument("invalid highway mission end");
   const double count=reader.number("mission_change_count");
