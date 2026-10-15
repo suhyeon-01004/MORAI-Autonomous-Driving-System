@@ -67,7 +67,7 @@ local:
     "1": path_planner_suhyeon.hpp
     "2": path_planner_suhyeon.hpp
     "3": path_planner_suhyeon.hpp
-    "4": path_planner_suhyeon.hpp
+    "4": path_planner_suhyeon_static.hpp
     "5": path_planner_suhyeon.hpp
     "6": path_planner_suhyeon.hpp
     "7": path_planner_suhyeon.hpp

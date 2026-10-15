@@ -43,8 +43,15 @@ inline PathPlannerSuhyeonParameters loadPathPlannerSuhyeonParameters(const node_
   value.maximum_lateral_acceleration_mps2=params.number("maximum_lateral_acceleration_mps2");
   if(!std::isfinite(value.maximum_lateral_acceleration_mps2) || value.maximum_lateral_acceleration_mps2<=0)
     throw std::invalid_argument("invalid maximum_lateral_acceleration_mps2");
+  value.avoidance_lead_m=params.number("avoidance_lead_m");
+  if(!std::isfinite(value.avoidance_lead_m) || value.avoidance_lead_m<0 || value.avoidance_lead_m>5)
+    throw std::invalid_argument("avoidance_lead_m must be between 0 and 5 m");
   value.transition_length_m = params.number("transition_length_m");
   if (!std::isfinite(value.transition_length_m) || value.transition_length_m <= 0) throw std::invalid_argument("invalid transition_length_m");
+  value.return_transition_length_m=params.number("return_transition_length_m");
+  if(!std::isfinite(value.return_transition_length_m) || value.return_transition_length_m<=0 ||
+      value.return_transition_length_m>value.local_path_length_m)
+    throw std::invalid_argument("invalid return_transition_length_m");
   value.maximum_curvature_per_m=params.number("maximum_curvature_per_m");
   value.maximum_lane_offset_m=params.number("maximum_lane_offset_m");
   value.maximum_join_gap_m=params.number("maximum_join_gap_m");

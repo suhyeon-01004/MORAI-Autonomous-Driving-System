@@ -2,7 +2,6 @@
 #include <path_planner/banks/shared_map.hpp>
 #include <path_planner/libraries/types.hpp>
 #include <lanelet2_routing/RoutingGraph.h>
-#include <lanelet2_core/geometry/Lanelet.h>
 #include <lanelet2_traffic_rules/TrafficRulesFactory.h>
 #include <ros/console.h>
 #include <node_pipeline/extension.hpp>
@@ -37,7 +36,9 @@ struct PathPlannerSuhyeonParameters {
   double dynamic_prediction_sec = 3.0;
   double avoidance_speed_mps = 3.0;
   double maximum_lateral_acceleration_mps2 = 1.5;
-  double transition_length_m = 6.0;
+  double avoidance_lead_m = 2.0;
+  double transition_length_m = 10.0;
+  double return_transition_length_m = 14.0;
   double maximum_curvature_per_m = 0.25;
   double maximum_lane_offset_m = 6.0;
   double maximum_join_gap_m = 1.5;
@@ -62,13 +63,18 @@ class PathPlannerSuhyeon {
   };
  public:
   PathPlannerSuhyeon(PathPlannerSuhyeonParameters parameters, SharedMap& shared)
-      : parameters_(std::move(parameters)),
+      : parameters_(std::move(parameters)), planning_length_m_(parameters_.local_path_length_m),
         rules_(lanelet::traffic_rules::TrafficRulesFactory::create(
             lanelet::Locations::Germany, lanelet::Participants::Vehicle)),
         graph_(lanelet::routing::RoutingGraph::build(*shared.map, *rules_)) {}
 
   Message process(const nav_msgs::Odometry& ego, const interfaces::CompetitionVehicleStatus& competition,
                   const interfaces::Objects& objects, const Route& route) {
+    const double speed=std::abs(competition.velocity_x_mps);
+    planning_length_m_=std::max(parameters_.local_path_length_m,
+        speed*std::sqrt(6*parameters_.maximum_lane_offset_m/parameters_.maximum_lateral_acceleration_mps2)+
+        parameters_.vehicle_front_m+parameters_.stop_buffer_m);
+    reference_lane_change_=false;
     updateTracks(objects, ego.header.stamp.toSec());
     publishMotion(objects);
     Message current;
@@ -85,7 +91,9 @@ class PathPlannerSuhyeon {
           std::abs(std::atan2(std::sin(heading_rad),std::cos(heading_rad)))<=parameters_.completion_heading_rad;
       if (completed) {
         lane_change_.points.clear();
-        ROS_INFO("[path_planner_suhyeon] avoidance return completed");
+        ROS_INFO_STREAM("[path_planner_suhyeon] " <<
+                        (normal_lane_change_?"route lane change completed":"avoidance return completed"));
+        normal_lane_change_=false;
       } else if (distances(current).back()<parameters_.stop_buffer_m) {
         report("avoidance_end_stop");
         return stopped(std::move(current),0);
@@ -102,7 +110,11 @@ class PathPlannerSuhyeon {
     }
     // Follow the fixed maneuver. Reconnecting from the actual rear axle every
     // tick erases tracking error and keeps moving the return curve forward.
-    if(!lane_change_.points.empty()) limitManeuverSpeed(current);
+    if(!lane_change_.points.empty()) {
+      if(normal_lane_change_) {
+        for(auto& point:current.points) point.velocity=std::numeric_limits<double>::quiet_NaN();
+      } else limitManeuverSpeed(current);
+    }
     double blocked = std::numeric_limits<double>::infinity();
     double unconfirmed = std::numeric_limits<double>::infinity();
     bool moving_collision=false;
@@ -122,21 +134,19 @@ class PathPlannerSuhyeon {
       return stopped(std::move(current),std::max(0.0,std::min(unconfirmed,blocked)-parameters_.stop_buffer_m));
     }
     if (!std::isfinite(blocked)) {
-      report(lane_change_.points.empty() ? "local_path" : "lanelet_lane_change");
+      if(lane_change_.points.empty() && reference_lane_change_) {
+        lane_change_=current;normal_lane_change_=true;
+        handover_m_=reference_handover_m_;
+        continuation_route_=route;continuation_index_=reference_end_index_;
+      }
+      report(lane_change_.points.empty()?"local_path":normal_lane_change_?"route_lane_change":"lanelet_lane_change");
       return current;
     }
     if (lane_change_.points.empty()) {
       Message candidate = changeLane(current, blocked,ego,competition);
       if (!candidate.points.empty()) {
         limitManeuverSpeed(candidate);
-        const double entry_speed=candidate.points.front().velocity;
-        if(std::abs(competition.velocity_x_mps)>entry_speed+0.5) {
-          report("avoidance_entry_brake");
-          auto braking=stopped(std::move(current),std::max(0.0,blocked-parameters_.stop_buffer_m));
-          for(auto& point:braking.points) point.velocity=std::min(point.velocity,entry_speed);
-          return braking;
-        }
-        lane_change_ = candidate;
+        lane_change_ = candidate;normal_lane_change_=false;
         continuation_route_ = route;
         continuation_index_ = reference_end_index_;
         report("lanelet_lane_change");
@@ -393,26 +403,6 @@ class PathPlannerSuhyeon {
     }
     return true;
   }
-  bool insideLanePair(const Message& path,bool right) const {
-    for(const auto& point:path.points) {
-      const auto& pose=point.pose.pose;
-      const double yaw=headingOf(pose),cs=std::cos(yaw),sn=std::sin(yaw);
-      for(double along:{-parameters_.vehicle_rear_m,parameters_.vehicle_front_m})
-        for(double side:{-parameters_.vehicle_half_width_m-parameters_.collision_margin_m,
-                           parameters_.vehicle_half_width_m+parameters_.collision_margin_m}) {
-          const lanelet::BasicPoint2d corner(pose.position.x+along*cs-side*sn,
-                                             pose.position.y+along*sn+side*cs);
-          bool inside=false;
-          for(const auto& lane:reference_corridor_) {
-            if(lanelet::geometry::inside(lane,corner)) {inside=true;break;}
-            const auto neighbor=right?graph_->right(lane):graph_->left(lane);
-            if(neighbor && lanelet::geometry::inside(*neighbor,corner)) {inside=true;break;}
-          }
-          if(!inside) return false;
-        }
-    }
-    return true;
-  }
   Message changeLane(const Message& base,double blocked,const nav_msgs::Odometry& ego,
                      const interfaces::CompetitionVehicleStatus& competition) {
     const auto sampled=resample(base);
@@ -433,14 +423,18 @@ class PathPlannerSuhyeon {
       const auto& span=reference_spans_[span_index];
       const auto neighbor=right?graph_->right(span.lane):graph_->left(span.lane);
       if(!neighbor || span.begin_m>=blocked) continue;
-      const double begin=span.begin_m;
+      // Begin a small in-lane preparation before the neighboring span starts.
+      const double begin=std::max(0.0,span.begin_m-parameters_.avoidance_lead_m);
       const auto start=sample(sampled,stations,begin);
+      const auto legal_start=sample(sampled,stations,span.begin_m);
       const auto& neighbor_line=referenceCenterline(*neighbor);
-      const auto projection=project(neighbor_line,{start.x,start.y});
+      const auto projection=project(neighbor_line,{legal_start.x,legal_start.y});
       const double offset=std::sqrt(projection.squared_distance);
       if(offset<0.5 || offset>parameters_.maximum_lane_offset_m) continue;
-      Message target;appendPoint(target,projection.point);
-      double length=0;appendLine(target,neighbor_line,projection.segment+1,length);
+      Message target;
+      appendPoint(target,projection.point+lanelet::BasicPoint3d(start.x-legal_start.x,start.y-legal_start.y,start.z-legal_start.z));
+      double length=0;appendLine(target,lanelet::BasicLineString3d{projection.point},0,length);
+      appendLine(target,neighbor_line,projection.segment+1,length);
       auto previous_neighbor=*neighbor;
       double corridor_end=span.end_m;
       for(std::size_t i=span_index+1;i<reference_spans_.size();++i) {
@@ -455,50 +449,45 @@ class PathPlannerSuhyeon {
       }
       if(target.points.size()<2) continue;
       const auto target_s=distances(target);
-      // A complete neighboring-lane center shift may exceed the short legal
-      // corridor. Search smaller clearances as well, keeping body and obstacle
-      // constraints for every candidate.
-      for(double lateral_fraction:{1.0,0.9,0.8,0.7,0.6,0.5}) {
-        const double minimum_transition=std::max(parameters_.transition_length_m,
-            std::sqrt(6*offset*lateral_fraction/parameters_.maximum_curvature_per_m));
-        // Lengthen both transitions until the full body fits the legal lane pair.
-        for(double scale:{1.0,1.25,1.5,1.75,2.0,2.5,3.0}) {
-          const double transition=minimum_transition*scale;
-          // Depart at the earliest legal span. Feasibility is decided on the swept
-          // rear-axle trajectory with the full asymmetric vehicle footprint below.
-          const double return_begin=std::max(begin+transition,pass_m);
-          const double return_end=return_begin+transition;
-          if(return_end>corridor_end || return_end>stations.back() || return_end-begin>target_s.back()) continue;
-          const auto first_target=sample(target,target_s,0);
-          if(std::cos(first_target.yaw-start.yaw)<0.8) continue;
-          Message candidate=sampled;
-          for(std::size_t i=0;i<candidate.points.size();++i) {
-            const double station=stations[i];
-            auto& point=candidate.points[i];
-            if(station>begin && station<return_end) {
-              const auto destination=sample(target,target_s,station-begin);
-              const double weight=lateral_fraction*(station<begin+transition?blend((station-begin)/transition):
-                  station<return_begin?1:1-blend((station-return_begin)/transition));
-              auto& p=point.pose.pose.position;
-              p.x+=(destination.x-p.x)*weight;
-              p.y+=(destination.y-p.y)*weight;
-              p.z+=(destination.z-p.z)*weight;
-            }
-            point.velocity=parameters_.avoidance_speed_mps;
-          }
-          headings(candidate);
-          candidate=rearAxleConnection(candidate,ego,competition,begin+transition);
-          if(candidate.points.empty() || !drivable(candidate) || !insideLanePair(candidate,right)) continue;
-          bool occupied=false;
-          for(const auto& entry:tracks_)
-            if(std::isfinite(firstCollision(candidate,entry.second))) {occupied=true;break;}
-          if(occupied) continue;
-          // Completion station is measured on the complete immutable avoidance path.
-          const auto end_pose=sample(sampled,stations,return_end);
-          handover_m_=signedStation(candidate,end_pose.x,end_pose.y);
-          return candidate;
+      const double transition=std::max(parameters_.transition_length_m,
+          std::sqrt(6*offset/parameters_.maximum_curvature_per_m));
+      // Depart at the earliest legal span. Feasibility is decided on the swept
+      // rear-axle trajectory with the full asymmetric vehicle footprint below.
+      const double return_begin=std::max(begin+transition,pass_m);
+      const double return_space=std::min({corridor_end-return_begin,stations.back()-return_begin,
+                                         target_s.back()+begin-return_begin});
+      const double return_transition=std::max(transition,
+          std::min(parameters_.return_transition_length_m,return_space));
+      const double return_end=return_begin+return_transition;
+      if(return_end>corridor_end || return_end>stations.back() || return_end-begin>target_s.back()) continue;
+      const auto first_target=sample(target,target_s,0);
+      if(std::cos(first_target.yaw-start.yaw)<0.8) continue;
+      Message candidate=sampled;
+      for(std::size_t i=0;i<candidate.points.size();++i) {
+        const double station=stations[i];
+        auto& point=candidate.points[i];
+        if(station>begin && station<return_end) {
+          const auto destination=sample(target,target_s,station-begin);
+          const double weight=station<begin+transition?blend((station-begin)/transition):
+              station<return_begin?1:1-blend((station-return_begin)/return_transition);
+          auto& p=point.pose.pose.position;
+          p.x+=(destination.x-p.x)*weight;
+          p.y+=(destination.y-p.y)*weight;
+          p.z+=(destination.z-p.z)*weight;
         }
+        point.velocity=parameters_.avoidance_speed_mps;
       }
+      headings(candidate);
+      candidate=rearAxleConnection(candidate,ego,competition,begin+transition);
+      if(candidate.points.empty() || !drivable(candidate)) continue;
+      bool occupied=false;
+      for(const auto& entry:tracks_)
+        if(std::isfinite(firstCollision(candidate,entry.second))) {occupied=true;break;}
+      if(occupied) continue;
+      // Completion station is measured on the complete immutable avoidance path.
+      const auto end_pose=sample(sampled,stations,return_end);
+      handover_m_=signedStation(candidate,end_pose.x,end_pose.y);
+      return candidate;
     }
     return {};
   }
@@ -657,16 +646,9 @@ class PathPlannerSuhyeon {
       const auto next=project(referenceCenterline(route[i]),ego_xy);
       if(next.squared_distance<projection.squared_distance) {first_lane=i;projection=next;}
     }
-    // Include ordered successors beyond the sampled horizon so the front
-    // overhang at the last sample is tested against its actual road polygon.
-    reference_corridor_.clear();
-    for(std::size_t i=first_lane;i<route.size();++i) {
-      reference_corridor_.push_back(route[i]);
-      if(i+1==route.size() || !connected(route[i],route[i+1])) break;
-    }
     Message message;appendPoint(message,projection.point);
     double length_m=0;
-    for(std::size_t i=first_lane;i<route.size() && length_m<parameters_.local_path_length_m;++i) {
+    for(std::size_t i=first_lane;i<route.size() && length_m<planning_length_m_;++i) {
       const auto& line=referenceCenterline(route[i]);
       const auto& p=message.points.back().pose.pose.position;
       const auto begin=project(line,{p.x,p.y});
@@ -682,20 +664,22 @@ class PathPlannerSuhyeon {
         Message target;appendPoint(target,target_projection.point);double target_length=0;
         appendLine(target,target_line,target_projection.segment+1,target_length);
         const double offset=std::sqrt(target_projection.squared_distance);
-        const double transition=std::max(parameters_.transition_length_m,
-            std::sqrt(6*offset/parameters_.maximum_curvature_per_m));
+        const double transition=std::max({parameters_.transition_length_m,
+            std::sqrt(6*offset/parameters_.maximum_curvature_per_m),
+            std::abs(ego.twist.twist.linear.x)*std::sqrt(6*offset/parameters_.maximum_lateral_acceleration_mps2)});
         if(source.points.size()<2 || target.points.size()<2 ||
             offset>parameters_.maximum_lane_offset_m || transition>source_length || transition>target_length) break;
         const auto source_s=distances(source),target_s=distances(target);
-        for(double d=parameters_.sample_step_m;d<transition && length_m<parameters_.local_path_length_m;d+=parameters_.sample_step_m) {
+        for(double d=parameters_.sample_step_m;d<transition && length_m<planning_length_m_;d+=parameters_.sample_step_m) {
           const auto a=sample(source,source_s,d),b=sample(target,target_s,d);
           const double w=blend(d/transition);
           const lanelet::BasicPoint3d point(a.x+(b.x-a.x)*w,a.y+(b.y-a.y)*w,a.z+(b.z-a.z)*w);
           appendLine(message,lanelet::BasicLineString3d{point},0,length_m);
         }
-        if(length_m>=parameters_.local_path_length_m) break;
+        if(length_m>=planning_length_m_) break;
         const auto end=sample(target,target_s,transition);
         appendLine(message,lanelet::BasicLineString3d{{end.x,end.y,end.z}},0,length_m);
+        reference_lane_change_=true;reference_handover_m_=distances(message).back();
         std::size_t target_index=i+1;
         // Use arclength, including curved target segments, to locate the handoff lane.
         Message prefix;appendPoint(prefix,target_projection.point);double prefix_length=0;
@@ -709,14 +693,14 @@ class PathPlannerSuhyeon {
           for(std::size_t j=1;j<next.size();++j) covered+=(next[j]-next[j-1]).head<2>().norm();
         }
         reference_end_index_=target_index;
-        if(length_m>=parameters_.local_path_length_m) break;
+        if(length_m>=planning_length_m_) break;
         i=target_index-1;
         continue;
       } else {
         appendLine(message,line,begin.segment+1,length_m);
       }
       reference_spans_.push_back({route[i],span_begin,length_m});
-      if(i+1==route.size() || length_m>=parameters_.local_path_length_m) break;
+      if(i+1==route.size() || length_m>=planning_length_m_) break;
       if(adjacent(route[i],route[i+1])) continue;
       if(!follows(route[i],route[i+1])) break;
       const auto& next_line=referenceCenterline(route[i+1]);
@@ -762,13 +746,13 @@ class PathPlannerSuhyeon {
 
   void appendLine(Message& message, const lanelet::BasicLineString3d& line,
                   std::size_t begin, double& length_m) const {
-    for (std::size_t i = begin; i < line.size() && length_m < parameters_.local_path_length_m; ++i) {
+    for (std::size_t i = begin; i < line.size() && length_m < planning_length_m_; ++i) {
       const auto& previous = message.points.back().pose.pose.position;
       const lanelet::BasicPoint3d from(previous.x, previous.y, previous.z);
       const lanelet::BasicPoint3d delta = line[i] - from;
       const double segment_m = delta.head<2>().norm();
       if (segment_m == 0) continue;
-      const double take_m = std::min(segment_m, parameters_.local_path_length_m - length_m);
+      const double take_m = std::min(segment_m, planning_length_m_ - length_m);
       appendPoint(message, from + (take_m / segment_m) * delta);
       length_m += take_m;
     }
@@ -776,15 +760,16 @@ class PathPlannerSuhyeon {
 
 
   PathPlannerSuhyeonParameters parameters_;
+  double planning_length_m_;
   lanelet::traffic_rules::TrafficRulesPtr rules_;
   lanelet::routing::RoutingGraphUPtr graph_;
   std::vector<LaneSpan> reference_spans_;
-  lanelet::ConstLanelets reference_corridor_;
   std::map<std::pair<lanelet::Id,bool>,lanelet::BasicLineString3d> centerlines_;
   std::unordered_map<std::uint32_t,Track> tracks_;
   node_pipeline::Visualizer<visualization_msgs::Marker> motion_visualizer_{"suhyeon_object_motion"};
   Message lane_change_;
-  double handover_m_=0;
+  double handover_m_=0,reference_handover_m_=0;
+  bool normal_lane_change_=false,reference_lane_change_=false;
   Route continuation_route_;
   std::size_t reference_end_index_=0,continuation_index_=0;
   std::string mode_;

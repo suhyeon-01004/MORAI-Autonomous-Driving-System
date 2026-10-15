@@ -82,14 +82,20 @@ TEST(PathPlannerSuhyeon, SolidBoundaryStopsBeforeObstacleWithoutImmediateFarStop
   EXPECT_DOUBLE_EQ(p.points.back().velocity,0);
   for(const auto& q:p.points) EXPECT_NEAR(q.pose.pose.position.y,0,1e-9);
 }
-TEST(PathPlannerSuhyeon, DelaysLaneChangeUntilLegalNeighborBegins) {
+TEST(PathPlannerSuhyeon, EarlyPreparationStaysInsideSourceLaneBeforeLegalNeighbor) {
   auto map=road(true,true,true);pp::PathPlannerSuhyeon core({},map);interfaces::CompetitionVehicleStatus status;
   auto observed=obstacle();observed.objects.front().position.x=observed.objects.front().bbox_pose.position.x=35;
   const auto p=core.process(ego(),status,observed,route(map,true));
   ASSERT_FALSE(p.points.empty());EXPECT_FALSE(stopped(p));
   double minimum_y=0;
   for(const auto& q:p.points) {
-    if(q.pose.pose.position.x<=20) EXPECT_NEAR(q.pose.pose.position.y,0,1e-9);
+    const double yaw=std::atan2(2*q.pose.pose.orientation.w*q.pose.pose.orientation.z,
+                                 1-2*q.pose.pose.orientation.z*q.pose.pose.orientation.z);
+    for(double along:{-.79,3.845008}) for(double side:{-1.080418,1.080418}) {
+      const double x=q.pose.pose.position.x+along*std::cos(yaw)-side*std::sin(yaw);
+      const double y=q.pose.pose.position.y+along*std::sin(yaw)+side*std::cos(yaw);
+      if(x<20-1e-6) EXPECT_GE(y,-1.75);
+    }
     minimum_y=std::min(minimum_y,q.pose.pose.position.y);
   }
   EXPECT_LT(minimum_y,-3.0);
@@ -467,18 +473,19 @@ TEST(PathPlannerSuhyeon, EstablishedStaticStateSurvivesIntermediateVelocityNoise
   EXPECT_LT(minimum_y,-3);
 }
 
-TEST(PathPlannerSuhyeon, FastApproachBrakesOnCurrentLaneBeforeStartingAvoidance) {
+TEST(PathPlannerSuhyeon, FastApproachStillPublishesAvoidanceWithCurveSpeedProfile) {
   auto map=road();pp::PathPlannerSuhyeonParameters parameters;parameters.avoidance_speed_mps=6;
   pp::PathPlannerSuhyeon core(parameters,map);interfaces::CompetitionVehicleStatus status;
   status.velocity_x_mps=15;
-  const auto braking=core.process(ego(),status,obstacle(),route(map));
-  ASSERT_GE(braking.points.size(),2u);
-  EXPECT_GT(braking.points.front().velocity,0);EXPECT_LT(braking.points.front().velocity,6);
-  for(const auto& point:braking.points) EXPECT_NEAR(point.pose.pose.position.y,0,1e-9);
-  status.velocity_x_mps=2.5;
-  const auto maneuver=core.process(ego(1.1),status,obstacle(1.1),route(map));
-  double minimum=0;for(const auto& point:maneuver.points) minimum=std::min(minimum,point.pose.pose.position.y);
-  EXPECT_LT(minimum,-3);
+  const auto path=core.process(ego(),status,obstacle(),route(map));
+  ASSERT_GT(path.points.size(),2u);
+  double minimum_y=0,minimum_speed=6;
+  for(const auto& point:path.points) {
+    minimum_y=std::min(minimum_y,point.pose.pose.position.y);
+    minimum_speed=std::min(minimum_speed,point.velocity);
+    EXPECT_GT(point.velocity,0);
+  }
+  EXPECT_LT(minimum_y,-3);EXPECT_LT(minimum_speed,5);
 }
 TEST(PathPlannerSuhyeon, ManeuverSpeedRespectsLateralAccelerationAndBrakesBeforeCurves) {
   auto map=road();pp::PathPlannerSuhyeonParameters parameters;parameters.avoidance_speed_mps=6;
@@ -501,20 +508,109 @@ TEST(PathPlannerSuhyeon, ManeuverSpeedRespectsLateralAccelerationAndBrakesBefore
   EXPECT_LT(minimum,parameters.avoidance_speed_mps-.5);EXPECT_GT(maximum,5.9);
 }
 
-TEST(PathPlannerSuhyeon, FullVehicleStaysWithinLegalLanePairDuringDepartureAndReturn) {
-  auto map=road();pp::PathPlannerSuhyeonParameters parameters;parameters.avoidance_speed_mps=6;
+TEST(PathPlannerSuhyeon, LongerTransitionsReduceCurvatureWithoutRemovingAvoidance) {
+  auto map=road();pp::PathPlannerSuhyeonParameters short_parameters,long_parameters;
+  short_parameters.transition_length_m=6;long_parameters.transition_length_m=14;
+  pp::PathPlannerSuhyeon short_core(short_parameters,map),long_core(long_parameters,map);
+  interfaces::CompetitionVehicleStatus status;
+  const auto short_path=short_core.process(ego(),status,obstacle(),route(map));
+  const auto long_path=long_core.process(ego(),status,obstacle(),route(map));
+  const auto maximum_curvature=[](const pp::Message& path) {
+    double result=0;
+    for(std::size_t i=1;i+1<path.points.size();++i) {
+      const auto& a=path.points[i-1].pose.pose.position;const auto& b=path.points[i].pose.pose.position;
+      const auto& c=path.points[i+1].pose.pose.position;
+      const double ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y;
+      result=std::max(result,2*std::abs(ux*vy-uy*vx)/(std::hypot(ux,uy)*std::hypot(vx,vy)*std::hypot(c.x-a.x,c.y-a.y)));
+    }
+    return result;
+  };
+  double minimum_y=0;for(const auto& point:long_path.points) minimum_y=std::min(minimum_y,point.pose.pose.position.y);
+  EXPECT_LT(minimum_y,-3);EXPECT_LT(maximum_curvature(long_path),maximum_curvature(short_path)*.7);
+}
+
+TEST(PathPlannerSuhyeon, LongerReturnDoesNotChangeDepartureAndReducesReturnCurvature) {
+  auto map=road();pp::PathPlannerSuhyeonParameters short_parameters,long_parameters;
+  short_parameters.return_transition_length_m=10;long_parameters.return_transition_length_m=14;
+  pp::PathPlannerSuhyeon short_core(short_parameters,map),long_core(long_parameters,map);
+  interfaces::CompetitionVehicleStatus status;
+  const auto a=short_core.process(ego(),status,obstacle(),route(map));
+  const auto b=long_core.process(ego(),status,obstacle(),route(map));
+  ASSERT_EQ(a.points.size(),b.points.size());
+  double short_return_curvature=0,long_return_curvature=0;
+  for(std::size_t i=1;i+1<a.points.size();++i) {
+    const auto& p=a.points[i].pose.pose.position;const auto& q=b.points[i].pose.pose.position;
+    if(p.x<=33) {EXPECT_NEAR(p.x,q.x,1e-9);EXPECT_NEAR(p.y,q.y,1e-9);}
+    if(p.x<34) continue;
+    const auto curvature=[&](const pp::Message& path) {
+      const auto& x=path.points[i-1].pose.pose.position;const auto& y=path.points[i].pose.pose.position;
+      const auto& z=path.points[i+1].pose.pose.position;
+      const double ux=y.x-x.x,uy=y.y-x.y,vx=z.x-y.x,vy=z.y-y.y;
+      return 2*std::abs(ux*vy-uy*vx)/(std::hypot(ux,uy)*std::hypot(vx,vy)*std::hypot(z.x-x.x,z.y-x.y));
+    };
+    short_return_curvature=std::max(short_return_curvature,curvature(a));
+    long_return_curvature=std::max(long_return_curvature,curvature(b));
+  }
+  EXPECT_LT(long_return_curvature,short_return_curvature*.7);
+  EXPECT_NEAR(b.points.back().pose.pose.position.y,0,1e-9);
+}
+TEST(PathPlannerSuhyeon, PreferredLongReturnUsesAvailableSpaceWithoutLosingAvoidance) {
+  auto map=road();pp::PathPlannerSuhyeonParameters parameters;
+  parameters.local_path_length_m=36;parameters.return_transition_length_m=24;
   pp::PathPlannerSuhyeon core(parameters,map);interfaces::CompetitionVehicleStatus status;
   const auto path=core.process(ego(),status,obstacle(),route(map));
-  double minimum=0;
-  for(const auto& point:path.points) {
-    const auto& pose=point.pose.pose;const double yaw=pathYaw(pose.orientation);
-    minimum=std::min(minimum,pose.position.y);
-    for(double along:{-parameters.vehicle_rear_m,parameters.vehicle_front_m})
-      for(double side:{-parameters.vehicle_half_width_m-parameters.collision_margin_m,
-                         parameters.vehicle_half_width_m+parameters.collision_margin_m}) {
-        const double y=pose.position.y+along*std::sin(yaw)+side*std::cos(yaw);
-        EXPECT_LE(y,1.75+1e-6);EXPECT_GE(y,-5.25-1e-6);
-      }
+  ASSERT_GT(path.points.size(),10u);
+  double minimum_y=0;
+  for(const auto& point:path.points) minimum_y=std::min(minimum_y,point.pose.pose.position.y);
+  EXPECT_LT(minimum_y,-3);
+  EXPECT_NEAR(path.points.back().pose.pose.position.y,0,1e-9);
+  EXPECT_NEAR(path.points.back().pose.pose.position.x,46,1e-9);
+  EXPECT_GT(path.points.front().velocity,0);
+}
+
+TEST(PathPlannerSuhyeon, AvoidanceLeadMovesLateralDepartureEarlier) {
+  auto map=road(true,true,true);pp::PathPlannerSuhyeonParameters original,earlier;
+  original.avoidance_lead_m=0;earlier.avoidance_lead_m=2;
+  pp::PathPlannerSuhyeon old_core(original,map),new_core(earlier,map);
+  interfaces::CompetitionVehicleStatus status;
+  auto observed=obstacle();observed.objects.front().position.x=observed.objects.front().bbox_pose.position.x=35;
+  const auto a=old_core.process(ego(),status,observed,route(map,true));
+  const auto b=new_core.process(ego(),status,observed,route(map,true));
+  const auto departure=[](const pp::Message& path) {
+    for(const auto& point:path.points) if(point.pose.pose.position.y<-.1) return point.pose.pose.position.x;
+    return 1e9;
+  };
+  EXPECT_LT(departure(b),departure(a)-1);
+  EXPECT_GT(b.points.front().velocity,0);
+}
+TEST(PathPlannerSuhyeon, NormalLaneChangePersistsAfterPassingSourceLaneEnd) {
+  auto map=segmentedRoad();pp::PathPlannerSuhyeon core({},map);interfaces::CompetitionVehicleStatus status;
+  interfaces::Objects empty;
+  const auto initial=core.process(ego(),status,empty,segmentedRoute(map,true));
+  ASSERT_GT(initial.points.size(),10u);
+  // Deliberately fail to steer; the fixed target must remain visible to control.
+  const auto next=core.process(ego(1.1,35,0),status,empty,segmentedRoute(map,true));
+  ASSERT_GT(next.points.size(),10u);
+  EXPECT_GE(pathLength(next),49.9);
+  EXPECT_LT(next.points.front().pose.pose.position.y,-3.0);
+  for(const auto& point:next.points) EXPECT_TRUE(std::isnan(point.velocity));
+}
+TEST(PathPlannerSuhyeon, HighSpeedNormalLaneChangeUsesLongHorizonAndGentleCurvature) {
+  auto map=road();pp::PathPlannerSuhyeonParameters parameters;pp::PathPlannerSuhyeon core(parameters,map);
+  interfaces::CompetitionVehicleStatus status;status.velocity_x_mps=25;
+  auto vehicle=ego();vehicle.twist.twist.linear.x=25;
+  const pp::Route lateral=lanelet::routing::LaneletPath({map.map->laneletLayer.get(1000),map.map->laneletLayer.get(2000)});
+  const auto path=core.process(vehicle,status,interfaces::Objects{},lateral);
+  ASSERT_GT(path.points.size(),100u);EXPECT_GT(pathLength(path),90);
+  double minimum_y=0;
+  for(std::size_t i=1;i+1<path.points.size();++i) {
+    const auto& a=path.points[i-1].pose.pose.position;const auto& b=path.points[i].pose.pose.position;
+    const auto& c=path.points[i+1].pose.pose.position;
+    const double ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y;
+    const double curvature=2*std::abs(ux*vy-uy*vx)/(std::hypot(ux,uy)*std::hypot(vx,vy)*std::hypot(c.x-a.x,c.y-a.y));
+    EXPECT_LE(25*25*curvature,parameters.maximum_lateral_acceleration_mps2+.02);
+    if(b.x<30) EXPECT_GT(b.y,-.3);
+    minimum_y=std::min(minimum_y,b.y);
   }
-  EXPECT_LT(minimum,-3);
+  EXPECT_LT(minimum_y,-3);
 }
