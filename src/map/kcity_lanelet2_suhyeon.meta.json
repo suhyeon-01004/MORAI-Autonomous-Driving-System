@@ -64,6 +64,7 @@
     "repair_report": "kcity_lanelet2_suhyeon.repair.json",
     "reference_commit": "d71cadc7f1bb040ae026f95d0a19292d16ca8978",
     "boundary_refinement_report": "kcity_lanelet2_suhyeon.boundary_refinement.json",
-    "map_sha256": "b8c73d49e152a49372fa73feb12164afaf3516372da4e2d9a68de3a8e9c86364"
+    "map_sha256": "6414eb19c3af9cd30b7f4720a372b60cd14af3048e34f5ee7b27c9700a05fa6d",
+    "route_boundary_refinement_report": "kcity_lanelet2_suhyeon.route_boundary_refinement.json"
   }
 }
