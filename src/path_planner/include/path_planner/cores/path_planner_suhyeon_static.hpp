@@ -446,8 +446,10 @@ class PathPlannerSuhyeonStatic {
         auto& point=candidate.points[i];
         if(station>begin && station<return_end) {
           const auto destination=sample(target,target_s,station-begin);
+          const double return_t=(station-return_begin)/return_transition;
+          // Move the return inflection earlier while retaining zero endpoint slope and curvature.
           const double weight=station<begin+transition?blend((station-begin)/transition):
-              station<return_begin?1:1-blend((station-return_begin)/return_transition);
+              station<return_begin?1:1-blend(return_t+0.35*return_t*(1-return_t));
           auto& p=point.pose.pose.position;
           p.x+=(destination.x-p.x)*weight;
           p.y+=(destination.y-p.y)*weight;
