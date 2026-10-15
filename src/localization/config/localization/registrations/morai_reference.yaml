@@ -1,0 +1,5 @@
+stage: estimate
+inputs: [gps, imu, competition]
+validator: morai_reference_inputs.hpp
+policy: remove_all.hpp
+bank: ekf_state.hpp

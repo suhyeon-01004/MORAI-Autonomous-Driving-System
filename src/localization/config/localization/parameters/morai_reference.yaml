@@ -1,0 +1,4 @@
+# MOLIT2026-stier1 d71cadc7, molit_2026_kcity.yaml: -1.34715 degrees.
+position_filter_time_constant_sec: 0.30
+yaw_offset_rad: -0.023512203018241612
+gps_height_m: 1.2
