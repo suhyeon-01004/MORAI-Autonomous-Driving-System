@@ -71,9 +71,9 @@ local:
     "5": path_planner_suhyeon.hpp
     "6": path_planner_suhyeon.hpp
     "7": path_planner_suhyeon.hpp
-    "8": path_planner_suhyeon.hpp
-    "9": path_planner_suhyeon.hpp
-    "10": path_planner_suhyeon.hpp
+    "8": roundabout_suhyeon.hpp
+    "9": roundabout_suhyeon.hpp
+    "10": roundabout_suhyeon.hpp
     "11": path_planner_suhyeon.hpp
     "12": path_planner_suhyeon.hpp
     "13": path_planner_suhyeon.hpp

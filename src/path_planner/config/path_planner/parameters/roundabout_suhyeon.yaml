@@ -1,0 +1,32 @@
+# Ordered circulating Lanelets; geometry is read from the active Lanelet2 map.
+map_file: ../map/kcity_lanelet2_suhyeon.osm
+ring_lanelet_ids: [110223, 110285, 110289, 110309, 110153, 110157, 110180, 110846, 110850, 110866, 110203]
+# No stop_line tag exists here: stop anchor is entry Lanelet 108759's endpoint.
+local_path_length_m: 55
+center_x_m: -102
+center_y_m: 343
+stop_x_m: -99.2657
+stop_y_m: 317.7913
+merge_x_m: -96
+merge_y_m: 326
+activation_radius_m: 100
+exit_radius_m: 50
+cruise_speed_mps: 4.166666666666667
+acceleration_mps2: 1.2
+deceleration_mps2: 2
+vehicle_front_m: 3.845008
+vehicle_rear_m: 0.79
+vehicle_half_width_m: 1.080418
+stop_buffer_m: 1
+stop_tolerance_m: 0.6
+stopped_speed_mps: 0.15
+minimum_stop_sec: 1
+gap_confirmation_sec: 0.4
+gap_margin_sec: 1
+tail_clearance_m: 2
+following_gap_m: 3
+following_time_sec: 1.2
+ring_match_distance_m: 3
+collision_margin_m: 0.4
+track_expiry_sec: 0.8
+collision_horizon_sec: 2
