@@ -56,9 +56,9 @@ Visualization Manager:
     Head Length: 0.5
     Head Radius: 0.15
   - Class: rviz/PointCloud2
-    Name: Raw LiDAR
+    Name: Leveled LiDAR
     Enabled: true
-    Topic: /velodyne_points
+    Topic: /velodyne_points/leveled
     Queue Size: 1
     Position Transformer: XYZ
     Style: Points
@@ -79,7 +79,7 @@ Visualization Manager:
       Class: rviz/TopDownOrtho
       Name: Vehicle follow
       Target Frame: base_link
-      Scale: 5
+      Scale: 20
       Angle: -1.5708
       X: 0
       Y: 0
