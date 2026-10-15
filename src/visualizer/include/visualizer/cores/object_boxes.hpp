@@ -25,11 +25,11 @@ class ObjectBoxes {
     marker.type = Marker::LINE_LIST;
     marker.action = input.objects.empty() ? Marker::DELETE : Marker::ADD;
     marker.pose.orientation.w = 1.0;
-    marker.scale.x = prediction ? 0.08 : 0.12;
+    marker.scale.x = prediction ? 0.08 : 0.28;
     marker.color.r = prediction ? progress : 0.95f;
     marker.color.g = prediction ? 1.0f - 0.65f * progress : 0.15f;
     marker.color.b = prediction ? 0.15f : 1.0f;
-    marker.color.a = prediction ? 0.25f : 0.4f;
+    marker.color.a = prediction ? 0.25f : 1.0f;
     marker.frame_locked = false;
     marker.lifetime = ros::Duration(0.5);
     marker.points.reserve(input.objects.size() * 24);

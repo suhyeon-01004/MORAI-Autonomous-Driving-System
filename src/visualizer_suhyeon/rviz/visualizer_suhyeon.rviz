@@ -15,11 +15,24 @@ Visualization Manager:
     Enabled: true
     Marker Topic: /visualizer/suhyeon/map
     Queue Size: 1
+  - Class: rviz/MarkerArray
+    Name: Checkpoints S1-S16
+    Enabled: true
+    Marker Topic: /visualizer/suhyeon_checkpoints
+    Queue Size: 1
   - Class: rviz/Marker
     Name: Local path (orange)
     Enabled: true
     Marker Topic: /visualizer/suhyeon/local_path
     Queue Size: 1
+  - Class: rviz/Marker
+    Name: Obstacles - static blue, dynamic red, unknown yellow
+    Enabled: true
+    Marker Topic: /visualizer/suhyeon_object_motion
+    Queue Size: 1
+  - Class: visualizer/TrafficSignalOverlay
+    Name: Traffic light state (top right)
+    Enabled: true
   - Class: rviz/RobotModel
     Name: IONIQ 5 body and wheels
     Enabled: true

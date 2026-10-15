@@ -24,7 +24,8 @@ struct MoraiReferenceInputs {
       if (std::isinf(value)) { issues.push_back(node_pipeline::Kind::Inf); return; }
     }
     const double norm = std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
-    if (!std::isfinite(norm) || norm < 1e-6 || msg.orientation_covariance[0] == -1)
+    // MORAI bridge uses covariance[0] = -1 for absent covariance, even with a supplied quaternion.
+    if (!std::isfinite(norm) || norm < 1e-6)
       issues.push_back(node_pipeline::Kind::Missing);
   }
   void operator()(const interfaces::CompetitionVehicleStatus& msg, const node_pipeline::HealthLimits&,
