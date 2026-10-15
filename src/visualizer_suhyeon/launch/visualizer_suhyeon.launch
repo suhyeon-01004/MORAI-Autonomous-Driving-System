@@ -1,0 +1,11 @@
+<launch>
+  <arg name="rviz" default="true"/>
+  <param name="/visualizer_suhyeon/robot_description"
+         textfile="$(find visualizer_suhyeon)/urdf/ioniq5.urdf"/>
+  <node pkg="visualizer_suhyeon" type="suhyeon_map_node" name="suhyeon_map_node" output="screen"/>
+  <node pkg="visualizer_suhyeon" type="suhyeon_local_path_node" name="suhyeon_local_path_node" output="screen"/>
+  <node pkg="visualizer" type="object_visualizer_node" name="suhyeon_object_visualizer_node" output="screen"/>
+  <node pkg="visualizer" type="traffic_light_visualizer_node" name="suhyeon_traffic_light_visualizer_node" output="screen"/>
+  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="visualizer_suhyeon_rviz"
+        args="-d $(find visualizer_suhyeon)/rviz/visualizer_suhyeon.rviz" output="screen"/>
+</launch>
