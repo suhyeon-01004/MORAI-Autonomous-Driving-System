@@ -2,6 +2,7 @@
 #include <path_planner/banks/shared_map.hpp>
 #include <path_planner/libraries/types.hpp>
 #include <lanelet2_routing/RoutingGraph.h>
+#include <lanelet2_core/geometry/Lanelet.h>
 #include <lanelet2_traffic_rules/TrafficRulesFactory.h>
 #include <ros/console.h>
 #include <node_pipeline/extension.hpp>
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -18,18 +20,29 @@
 
 namespace path_planner {
 struct PathPlannerSuhyeonParameters {
+  bool use_boundary_midpoint_centerline = false;
+  double centerline_step_m = 0.25;
   double local_path_length_m = 50;
   double sample_step_m = 0.5;
+  double wheelbase_m = 3.0;
   double vehicle_front_m = 3.845008;
   double vehicle_rear_m = 0.79;
   double vehicle_half_width_m = 1.080418;
   double collision_margin_m = 0.25;
   double static_speed_mps = 0.3;
   double dynamic_speed_mps = 0.8;
+  double dynamic_confirmation_sec = 0.3;
+  double static_confirmation_sec = 0.5;
   double track_expiry_sec = 1.0;
   double dynamic_prediction_sec = 3.0;
   double avoidance_speed_mps = 3.0;
+  double maximum_lateral_acceleration_mps2 = 1.5;
   double transition_length_m = 6.0;
+  double maximum_curvature_per_m = 0.25;
+  double maximum_lane_offset_m = 6.0;
+  double maximum_join_gap_m = 1.5;
+  double completion_lateral_m = 0.35;
+  double completion_heading_rad = 0.2;
   double stop_buffer_m = 2.0;
   double stopping_deceleration_mps2 = 2.0;
 };
@@ -37,9 +50,14 @@ struct PathPlannerSuhyeonParameters {
 // Route extraction, motion classification and Lanelet lane changes stay in this Core.
 class PathPlannerSuhyeon {
   struct Pose { double x, y, z, yaw; };
+  struct LaneSpan {
+    lanelet::ConstLanelet lane;
+    double begin_m, end_m;
+  };
   struct Track {
     interfaces::Object object;
     double last_stamp = 0;
+    double fast_since = -1, slow_since = -1;
     bool moving = false, stationary = false;
   };
  public:
@@ -49,46 +67,78 @@ class PathPlannerSuhyeon {
             lanelet::Locations::Germany, lanelet::Participants::Vehicle)),
         graph_(lanelet::routing::RoutingGraph::build(*shared.map, *rules_)) {}
 
-  Message process(const nav_msgs::Odometry& ego, const interfaces::CompetitionVehicleStatus&,
+  Message process(const nav_msgs::Odometry& ego, const interfaces::CompetitionVehicleStatus& competition,
                   const interfaces::Objects& objects, const Route& route) {
-    Message base = reference(ego, route);
-    if (base.points.size() < 2) {
-      auto end = base.points.front();
-      const double yaw = headingOf(ego.pose.pose);
-      end.pose.pose.position.x += parameters_.sample_step_m*std::cos(yaw);
-      end.pose.pose.position.y += parameters_.sample_step_m*std::sin(yaw);
-      base.points.push_back(end);
-      return stopped(std::move(base), 0);
-    }
     updateTracks(objects, ego.header.stamp.toSec());
     publishMotion(objects);
-    Message current = base;
+    Message current;
     if (!lane_change_.points.empty()) {
       current = trim(lane_change_, ego.pose.pose.position);
-      const auto& a=current.points.front().pose.pose.position;
-      const auto& b=base.points.front().pose.pose.position;
-      const bool completed=signedStation(lane_change_,ego.pose.pose.position.x,ego.pose.pose.position.y)>=handover_m_ &&
-          std::hypot(a.x-b.x,a.y-b.y)<0.5;
-      if (completed || distances(current).back()<5) { lane_change_.points.clear(); current=base; }
+      extendAvoidanceTail(current);
+      current = trim(current,ego.pose.pose.position);
+      const auto& closest = current.points.front().pose.pose;
+      const auto& position = ego.pose.pose.position;
+      const double lateral_m = std::hypot(closest.position.x-position.x, closest.position.y-position.y);
+      const double heading_rad = headingOf(ego.pose.pose)-headingOf(closest);
+      const bool completed = signedStation(lane_change_,position.x,position.y)>=handover_m_ &&
+          lateral_m<=parameters_.completion_lateral_m &&
+          std::abs(std::atan2(std::sin(heading_rad),std::cos(heading_rad)))<=parameters_.completion_heading_rad;
+      if (completed) {
+        lane_change_.points.clear();
+        ROS_INFO("[path_planner_suhyeon] avoidance return completed");
+      } else if (distances(current).back()<parameters_.stop_buffer_m) {
+        report("avoidance_end_stop");
+        return stopped(std::move(current),0);
+      }
     }
+    if (lane_change_.points.empty()) current = reference(ego,route);
+    if (current.points.size()<2) {
+      auto end=current.points.front();
+      const double yaw=headingOf(ego.pose.pose);
+      end.pose.pose.position.x+=parameters_.sample_step_m*std::cos(yaw);
+      end.pose.pose.position.y+=parameters_.sample_step_m*std::sin(yaw);
+      current.points.push_back(end);
+      return stopped(std::move(current),0);
+    }
+    // Follow the fixed maneuver. Reconnecting from the actual rear axle every
+    // tick erases tracking error and keeps moving the return curve forward.
+    if(!lane_change_.points.empty()) limitManeuverSpeed(current);
     double blocked = std::numeric_limits<double>::infinity();
+    double unconfirmed = std::numeric_limits<double>::infinity();
+    bool moving_collision=false;
     for (const auto& entry : tracks_) {
       const double collision = firstCollision(current, entry.second);
       if (!std::isfinite(collision)) continue;
-      if (!entry.second.stationary) {
-        report("dynamic_or_unconfirmed_stop");
-        return stopped(std::move(current), 0);
-      }
-      blocked = std::min(blocked, collision);
+      if(entry.second.moving) moving_collision=true;
+      else if(!entry.second.stationary) unconfirmed=std::min(unconfirmed,collision);
+      else blocked=std::min(blocked,collision);
+    }
+    if(moving_collision) {
+      report("confirmed_dynamic_stop");
+      return stopped(std::move(current),0);
+    }
+    if(std::isfinite(unconfirmed)) {
+      report("motion_unconfirmed_brake");
+      return stopped(std::move(current),std::max(0.0,std::min(unconfirmed,blocked)-parameters_.stop_buffer_m));
     }
     if (!std::isfinite(blocked)) {
       report(lane_change_.points.empty() ? "local_path" : "lanelet_lane_change");
       return current;
     }
     if (lane_change_.points.empty()) {
-      Message candidate = changeLane(base, ego, blocked);
+      Message candidate = changeLane(current, blocked,ego,competition);
       if (!candidate.points.empty()) {
+        limitManeuverSpeed(candidate);
+        const double entry_speed=candidate.points.front().velocity;
+        if(std::abs(competition.velocity_x_mps)>entry_speed+0.5) {
+          report("avoidance_entry_brake");
+          auto braking=stopped(std::move(current),std::max(0.0,blocked-parameters_.stop_buffer_m));
+          for(auto& point:braking.points) point.velocity=std::min(point.velocity,entry_speed);
+          return braking;
+        }
         lane_change_ = candidate;
+        continuation_route_ = route;
+        continuation_index_ = reference_end_index_;
         report("lanelet_lane_change");
         return candidate;
       }
@@ -110,10 +160,32 @@ class PathPlannerSuhyeon {
     for (const auto& object : objects.objects) {
       auto& track = tracks_[object.id];
       if (stamp <= track.last_stamp) continue;
+      if (stamp - track.last_stamp > parameters_.track_expiry_sec) track = Track{};
+      const bool was_moving = track.moving;
       const double speed = object.velocity_available ? std::hypot(object.velocity.x, object.velocity.y) :
           std::numeric_limits<double>::infinity();
-      if (object.velocity_available && speed >= parameters_.dynamic_speed_mps) track.moving = true;
-      track.stationary = !track.moving && object.velocity_available && speed <= parameters_.static_speed_mps;
+      if (!object.velocity_available) {
+        track.fast_since = track.slow_since = -1;
+        track.stationary = false;
+      } else if (speed >= parameters_.dynamic_speed_mps) {
+        track.slow_since = -1;
+        if (track.fast_since < 0) track.fast_since = stamp;
+        if (stamp - track.fast_since >= parameters_.dynamic_confirmation_sec) track.moving = true;
+        track.stationary = false;
+      } else if (speed <= parameters_.static_speed_mps) {
+        track.fast_since = -1;
+        if (track.slow_since < 0) track.slow_since = stamp;
+        if (stamp - track.slow_since >= parameters_.static_confirmation_sec) track.moving = false;
+        track.stationary = !track.moving;
+      } else {
+        track.fast_since = track.slow_since = -1;
+        // The interval between static and dynamic thresholds retains an already
+        // established static state; it cannot initialize one or clear moving.
+        track.stationary = track.stationary && !track.moving;
+      }
+      if (was_moving != track.moving)
+        ROS_INFO_STREAM("[path_planner_suhyeon] object " << object.id <<
+                        (track.moving ? " moving" : " stationary") << " speed_mps=" << speed);
       track.object = object;
       track.last_stamp = stamp;
     }
@@ -256,114 +328,403 @@ class PathPlannerSuhyeon {
     return result;
   }
 
-  Message changeLane(const Message& base,const nav_msgs::Odometry& ego,double blocked) {
-    const auto lanes=reference_lanes_;
+  static double blend(double t) {
+    t=std::max(0.0,std::min(1.0,t));
+    return t*t*t*(10+t*(-15+6*t));
+  }
+  bool follows(const lanelet::ConstLanelet& from,const lanelet::ConstLanelet& to) const {
+    const auto next=graph_->following(from,false);
+    return std::find(next.begin(),next.end(),to)!=next.end();
+  }
+  bool adjacent(const lanelet::ConstLanelet& from,const lanelet::ConstLanelet& to) const {
+    const auto right=graph_->right(from),left=graph_->left(from);
+    return (right && *right==to) || (left && *left==to);
+  }
+  bool connected(const lanelet::ConstLanelet& from,const lanelet::ConstLanelet& to) {
+    if(!follows(from,to)) return false;
+    return (referenceCenterline(from).back()-referenceCenterline(to).front()).head<2>().norm()<=
+        parameters_.maximum_join_gap_m;
+  }
+  lanelet::BasicLineString3d forwardLine(const lanelet::routing::LaneletPath& route,std::size_t index) {
+    auto line=referenceCenterline(route[index]);
+    for(std::size_t i=index+1;i<route.size() && connected(route[i-1],route[i]);++i) {
+      const auto& next=referenceCenterline(route[i]);
+      for(const auto& point:next)
+        if((point-line.back()).head<2>().norm()>1e-6) line.push_back(point);
+    }
+    return line;
+  }
+  void extendAvoidanceTail(Message& path) {
+    const auto line=forwardLine(*continuation_route_,continuation_index_);
+    const auto& tail=path.points.back().pose.pose.position;
+    const auto end=project(line,{tail.x,tail.y});
+    double length=distances(path).back();
+    appendLine(path,line,end.segment+1,length);
+    path=resample(path);
+    for(auto& point:path.points) point.velocity=parameters_.avoidance_speed_mps;
+  }
+  // Continue only alongside consecutive lanes in the supplied checkpoint route.
+  lanelet::BasicLineString3d parallelLine(const lanelet::routing::LaneletPath& route,
+                                         std::size_t target_index,lanelet::ConstLanelet source) {
+    auto line=referenceCenterline(source);
+    for(std::size_t i=target_index+1;i<route.size() && connected(route[i-1],route[i]);++i) {
+      const auto left=graph_->left(route[i]),right=graph_->right(route[i]);
+      lanelet::Optional<lanelet::ConstLanelet> next;
+      if(left && connected(source,*left)) next=*left;
+      else if(right && connected(source,*right)) next=*right;
+      if(!next) break;
+      const auto& points=referenceCenterline(*next);
+      for(const auto& point:points)
+        if((point-line.back()).head<2>().norm()>1e-6) line.push_back(point);
+      source=*next;
+    }
+    return line;
+  }
+  bool drivable(const Message& path) const {
+    for(std::size_t i=1;i+1<path.points.size();++i) {
+      const auto& a=path.points[i-1].pose.pose.position;
+      const auto& b=path.points[i].pose.pose.position;
+      const auto& c=path.points[i+1].pose.pose.position;
+      const double ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y;
+      const double first=std::hypot(ux,uy),second=std::hypot(vx,vy);
+      if(first<1e-6 || second<1e-6) continue;
+      const double angle=std::abs(std::atan2(ux*vy-uy*vx,ux*vx+uy*vy));
+      if(angle/((first+second)/2)>parameters_.maximum_curvature_per_m) return false;
+    }
+    return true;
+  }
+  bool insideLanePair(const Message& path,bool right) const {
+    for(const auto& point:path.points) {
+      const auto& pose=point.pose.pose;
+      const double yaw=headingOf(pose),cs=std::cos(yaw),sn=std::sin(yaw);
+      for(double along:{-parameters_.vehicle_rear_m,parameters_.vehicle_front_m})
+        for(double side:{-parameters_.vehicle_half_width_m-parameters_.collision_margin_m,
+                           parameters_.vehicle_half_width_m+parameters_.collision_margin_m}) {
+          const lanelet::BasicPoint2d corner(pose.position.x+along*cs-side*sn,
+                                             pose.position.y+along*sn+side*cs);
+          bool inside=false;
+          for(const auto& lane:reference_corridor_) {
+            if(lanelet::geometry::inside(lane,corner)) {inside=true;break;}
+            const auto neighbor=right?graph_->right(lane):graph_->left(lane);
+            if(neighbor && lanelet::geometry::inside(*neighbor,corner)) {inside=true;break;}
+          }
+          if(!inside) return false;
+        }
+    }
+    return true;
+  }
+  Message changeLane(const Message& base,double blocked,const nav_msgs::Odometry& ego,
+                     const interfaces::CompetitionVehicleStatus& competition) {
     const auto sampled=resample(base);
     const auto stations=distances(sampled);
-    // Prefer the right lane. RoutingGraph only returns neighbors with a legal lane change.
-    for (bool right : {true,false}) {
-      for (const auto& lane:lanes) {
-        const auto neighbor=right?graph_->right(lane):graph_->left(lane);
-        if (!neighbor) continue;
-        const auto line=lane.centerline3d().basicLineString();
-        const double begin=std::max(0.0,signedStation(sampled,line.front().x(),line.front().y()));
-        const double end=signedStation(sampled,line.back().x(),line.back().y());
-        if (begin>=blocked || end-begin<parameters_.transition_length_m) continue;
-        const auto start=sample(sampled,stations,begin);
-        nav_msgs::Odometry target_ego=ego;
-        target_ego.pose.pose.position.x=start.x;target_ego.pose.pose.position.y=start.y;
-        Route target_route=lanelet::routing::LaneletPath({*neighbor});
-        const Message target=reference(target_ego,target_route);
-        const auto target_s=distances(target);
-        if (target.points.size()<2) continue;
-        Message candidate;
-        for (std::size_t i=0;i<sampled.points.size();++i) {
-          auto point=sampled.points[i];
-          if (stations[i]>begin) {
-            const double d=stations[i]-begin;
-            if (d>target_s.back()) break;
-            const auto destination=sample(target,target_s,d);
-            const double t=std::min(1.0,d/parameters_.transition_length_m);
-            const double blend=t*t*(3-2*t);
-            auto& p=point.pose.pose.position;
-            p.x+=(destination.x-p.x)*blend;
-            p.y+=(destination.y-p.y)*blend;
-            p.z+=(destination.z-p.z)*blend;
+    double pass_m=0;
+    for(const auto& entry:tracks_) {
+      if(!std::isfinite(firstCollision(base,entry.second))) continue;
+      const auto& object=entry.second.object;
+      const double station=signedStation(base,object.bbox_pose.position.x,object.bbox_pose.position.y);
+      const auto road=sample(sampled,stations,station);
+      const double relative=headingOf(object.bbox_pose)-road.yaw;
+      const double extent=(std::abs(std::cos(relative))*object.bbox_size.x+
+                           std::abs(std::sin(relative))*object.bbox_size.y)/2;
+      pass_m=std::max(pass_m,station+extent+parameters_.vehicle_rear_m+parameters_.stop_buffer_m);
+    }
+    // Spans contain only the ordered route geometry within the planning horizon.
+    for(bool right:{true,false}) for(std::size_t span_index=0;span_index<reference_spans_.size();++span_index) {
+      const auto& span=reference_spans_[span_index];
+      const auto neighbor=right?graph_->right(span.lane):graph_->left(span.lane);
+      if(!neighbor || span.begin_m>=blocked) continue;
+      const double begin=span.begin_m;
+      const auto start=sample(sampled,stations,begin);
+      const auto& neighbor_line=referenceCenterline(*neighbor);
+      const auto projection=project(neighbor_line,{start.x,start.y});
+      const double offset=std::sqrt(projection.squared_distance);
+      if(offset<0.5 || offset>parameters_.maximum_lane_offset_m) continue;
+      Message target;appendPoint(target,projection.point);
+      double length=0;appendLine(target,neighbor_line,projection.segment+1,length);
+      auto previous_neighbor=*neighbor;
+      double corridor_end=span.end_m;
+      for(std::size_t i=span_index+1;i<reference_spans_.size();++i) {
+        const auto& next_span=reference_spans_[i];
+        const auto next=right?graph_->right(next_span.lane):graph_->left(next_span.lane);
+        if(!next || !connected(reference_spans_[i-1].lane,next_span.lane) ||
+            !connected(previous_neighbor,*next)) break;
+        const auto& line=referenceCenterline(*next);
+        appendLine(target,line,0,length);
+        corridor_end=next_span.end_m;
+        previous_neighbor=*next;
+      }
+      if(target.points.size()<2) continue;
+      const auto target_s=distances(target);
+      // A complete neighboring-lane center shift may exceed the short legal
+      // corridor. Search smaller clearances as well, keeping body and obstacle
+      // constraints for every candidate.
+      for(double lateral_fraction:{1.0,0.9,0.8,0.7,0.6,0.5}) {
+        const double minimum_transition=std::max(parameters_.transition_length_m,
+            std::sqrt(6*offset*lateral_fraction/parameters_.maximum_curvature_per_m));
+        // Lengthen both transitions until the full body fits the legal lane pair.
+        for(double scale:{1.0,1.25,1.5,1.75,2.0,2.5,3.0}) {
+          const double transition=minimum_transition*scale;
+          // Depart at the earliest legal span. Feasibility is decided on the swept
+          // rear-axle trajectory with the full asymmetric vehicle footprint below.
+          const double return_begin=std::max(begin+transition,pass_m);
+          const double return_end=return_begin+transition;
+          if(return_end>corridor_end || return_end>stations.back() || return_end-begin>target_s.back()) continue;
+          const auto first_target=sample(target,target_s,0);
+          if(std::cos(first_target.yaw-start.yaw)<0.8) continue;
+          Message candidate=sampled;
+          for(std::size_t i=0;i<candidate.points.size();++i) {
+            const double station=stations[i];
+            auto& point=candidate.points[i];
+            if(station>begin && station<return_end) {
+              const auto destination=sample(target,target_s,station-begin);
+              const double weight=lateral_fraction*(station<begin+transition?blend((station-begin)/transition):
+                  station<return_begin?1:1-blend((station-return_begin)/transition));
+              auto& p=point.pose.pose.position;
+              p.x+=(destination.x-p.x)*weight;
+              p.y+=(destination.y-p.y)*weight;
+              p.z+=(destination.z-p.z)*weight;
+            }
+            point.velocity=parameters_.avoidance_speed_mps;
           }
-          point.velocity=parameters_.avoidance_speed_mps;
-          candidate.points.push_back(point);
+          headings(candidate);
+          candidate=rearAxleConnection(candidate,ego,competition,begin+transition);
+          if(candidate.points.empty() || !drivable(candidate) || !insideLanePair(candidate,right)) continue;
+          bool occupied=false;
+          for(const auto& entry:tracks_)
+            if(std::isfinite(firstCollision(candidate,entry.second))) {occupied=true;break;}
+          if(occupied) continue;
+          // Completion station is measured on the complete immutable avoidance path.
+          const auto end_pose=sample(sampled,stations,return_end);
+          handover_m_=signedStation(candidate,end_pose.x,end_pose.y);
+          return candidate;
         }
-        if (candidate.points.size()<2) continue;
-        headings(candidate);
-        bool occupied=false;
-        for (const auto& entry:tracks_)
-          if (std::isfinite(firstCollision(candidate,entry.second))) {occupied=true;break;}
-        if (!occupied) { handover_m_=begin+parameters_.transition_length_m; return candidate; }
       }
     }
     return {};
   }
+  // Path poses describe the rear axle, with p'=heading and k=tan(steering)/wheelbase.
+  Message rearAxleConnection(const Message& path,const nav_msgs::Odometry& ego,
+                             const interfaces::CompetitionVehicleStatus& competition,
+                             double maximum_join_m=std::numeric_limits<double>::infinity()) const {
+    const auto stations=distances(path);
+    const auto& origin=ego.pose.pose.position;
+    const double yaw=headingOf(ego.pose.pose);
+    // MORAI competition status reports the opposite sign to ROS left-positive
+    // yaw and the normalized control command (verified against recorded yaw).
+    const double curvature=-std::tan(competition.steering_angle_rad)/parameters_.wheelbase_m;
+    const auto& first=path.points.front().pose.pose;
+    const double difference=headingOf(first)-yaw;
+    if(std::hypot(first.position.x-origin.x,first.position.y-origin.y)<1e-6 &&
+        std::abs(std::atan2(std::sin(difference),std::cos(difference)))<1e-4 &&
+        std::abs(curvature)<1e-4) return path;
+    for(double join=parameters_.transition_length_m;join<=std::min({stations.back(),3*parameters_.transition_length_m,maximum_join_m});join+=1.0) {
+      const auto end=sample(path,stations,join);
+      const auto before=sample(path,stations,std::max(0.0,join-0.5));
+      const auto after=sample(path,stations,std::min(stations.back(),join+0.5));
+      const double angle=after.yaw-before.yaw;
+      const double end_curvature=std::atan2(std::sin(angle),std::cos(angle))/
+          (std::min(stations.back(),join+0.5)-std::max(0.0,join-0.5));
+      const double scale=join;
+      const std::array<double,2> start{{origin.x,origin.y}},finish{{end.x,end.y}};
+      const std::array<double,2> tangent{{std::cos(yaw),std::sin(yaw)}},last_tangent{{std::cos(end.yaw),std::sin(end.yaw)}};
+      std::array<std::array<double,6>,2> coefficients;
+      for(unsigned axis=0;axis<2;++axis) {
+        const double v0=scale*tangent[axis],v1=scale*last_tangent[axis];
+        const double a0=scale*scale*curvature*(axis==0?-tangent[1]:tangent[0]);
+        const double a1=scale*scale*end_curvature*(axis==0?-last_tangent[1]:last_tangent[0]);
+        const double r=finish[axis]-start[axis]-v0-a0/2,v=v1-v0-a0,a=a1-a0;
+        coefficients[axis]={{start[axis],v0,a0/2,10*r-4*v+a/2,-15*r+7*v-a,6*r-3*v+a/2}};
+      }
+      Message result;
+      const int steps=static_cast<int>(std::ceil(scale/std::min(0.25,parameters_.sample_step_m)));
+      bool feasible=true;
+      for(int i=0;i<=steps;++i) {
+        const double t=static_cast<double>(i)/steps;
+        std::array<double,2> p,d,dd;
+        for(unsigned axis=0;axis<2;++axis) {
+          const auto& c=coefficients[axis];
+          p[axis]=c[0]+t*(c[1]+t*(c[2]+t*(c[3]+t*(c[4]+t*c[5]))));
+          d[axis]=c[1]+t*(2*c[2]+t*(3*c[3]+t*(4*c[4]+t*5*c[5])));
+          dd[axis]=2*c[2]+t*(6*c[3]+t*(12*c[4]+t*20*c[5]));
+        }
+        const double speed=std::hypot(d[0],d[1]);
+        if(speed<1e-6 || d[0]*(end.x-origin.x)+d[1]*(end.y-origin.y)<=0 ||
+            std::abs(d[0]*dd[1]-d[1]*dd[0])/(speed*speed*speed)>parameters_.maximum_curvature_per_m) {
+          feasible=false;break;
+        }
+        appendPoint(result,{p[0],p[1],origin.z+t*(end.z-origin.z)});
+        auto& orientation=result.points.back().pose.pose.orientation;
+        const double heading=std::atan2(d[1],d[0]);
+        orientation.z=std::sin(heading/2);orientation.w=std::cos(heading/2);
+      }
+      if(!feasible) continue;
+      const auto next=std::upper_bound(stations.begin(),stations.end(),join+1e-6);
+      result.points.insert(result.points.end(),path.points.begin()+(next-stations.begin()),path.points.end());
+      if(!drivable(result)) continue;
+      bool occupied=false;
+      for(const auto& entry:tracks_) if(std::isfinite(firstCollision(result,entry.second))) {occupied=true;break;}
+      if(occupied) continue;
+      for(auto& point:result.points) point.velocity=parameters_.avoidance_speed_mps;
+      return result;
+    }
+    return {};
+  }
+  void limitManeuverSpeed(Message& path) const {
+    const auto station=distances(path);
+    for(auto& point:path.points) {point.velocity=parameters_.avoidance_speed_mps;point.acceleration=0;}
+    for(std::size_t i=1;i+1<path.points.size();++i) {
+      const auto& a=path.points[i-1].pose.pose.position;
+      const auto& b=path.points[i].pose.pose.position;
+      const auto& c=path.points[i+1].pose.pose.position;
+      const double ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y;
+      const double denominator=std::hypot(ux,uy)*std::hypot(vx,vy)*std::hypot(c.x-a.x,c.y-a.y);
+      if(denominator<1e-10) continue;
+      const double curvature=2*std::abs(ux*vy-uy*vx)/denominator;
+      if(curvature<1e-8) continue;
+      const double speed=std::sqrt(parameters_.maximum_lateral_acceleration_mps2/curvature);
+      // Bound both segments adjoining the fitted arc, including its endpoints.
+      for(std::size_t j=i-1;j<=i+1;++j) path.points[j].velocity=std::min(path.points[j].velocity,speed);
+    }
+    // Brake before the curve rather than reducing the speed only inside it.
+    for(std::size_t i=path.points.size()-1;i>0;--i) {
+      const double next=path.points[i].velocity;
+      path.points[i-1].velocity=std::min(path.points[i-1].velocity,
+          std::sqrt(next*next+2*parameters_.stopping_deceleration_mps2*(station[i]-station[i-1])));
+    }
+    for(std::size_t i=0;i+1<path.points.size();++i) {
+      const double length=station[i+1]-station[i];
+      if(length>1e-8) path.points[i].acceleration=std::min(0.0,
+          (path.points[i+1].velocity*path.points[i+1].velocity-path.points[i].velocity*path.points[i].velocity)/(2*length));
+    }
+  }
   Message stopped(Message path,double stop_station) const {
     const auto s=distances(path);
     for(std::size_t i=0;i<path.points.size();++i) {
-      auto& p=path.points[i];p.velocity=std::min(parameters_.avoidance_speed_mps,
+      auto& p=path.points[i];p.velocity=std::min(std::isnan(p.velocity)?parameters_.avoidance_speed_mps:p.velocity,
           std::sqrt(2*parameters_.stopping_deceleration_mps2*std::max(0.0,stop_station-s[i])));
       p.acceleration=p.velocity>0?-parameters_.stopping_deceleration_mps2:0;
     }
     return path;
   }
-  Message reference(const nav_msgs::Odometry& ego,const Route& global_path) {
-    const auto& route = *global_path;
-    reference_lanes_.assign(route.begin(), route.end());
-    const auto& position = ego.pose.pose.position;
-    const lanelet::BasicPoint2d ego_xy(position.x, position.y);
-    Message message;
-    std::size_t first_lane = 0;
-    auto projection = project(route.front().centerline3d().basicLineString(), ego_xy);
-    for (std::size_t i = 1; i < route.size(); ++i) {
-      const auto candidate = project(route[i].centerline3d().basicLineString(), ego_xy);
-      if (candidate.squared_distance < projection.squared_distance) {
-        first_lane = i;
-        projection = candidate;
+  // Temporary experiment: pair boundary positions at the same normalized arclength.
+  // The switch preserves the original Lanelet2 centerline exactly when disabled.
+  const lanelet::BasicLineString3d& referenceCenterline(const lanelet::ConstLanelet& lane) {
+    const auto key=std::make_pair(lane.id(),lane.inverted());
+    const auto cached=centerlines_.find(key);
+    if (cached!=centerlines_.end()) return cached->second;
+    lanelet::BasicLineString3d result;
+    if (!parameters_.use_boundary_midpoint_centerline) {
+      result=lane.centerline3d().basicLineString();
+    } else {
+      const auto left=lane.leftBound3d().basicLineString();
+      const auto right=lane.rightBound3d().basicLineString();
+      auto stations=[](const lanelet::BasicLineString3d& line) {
+        std::vector<double> s(line.size(),0);
+        for (std::size_t i=1;i<line.size();++i) s[i]=s[i-1]+(line[i]-line[i-1]).head<2>().norm();
+        return s;
+      };
+      const auto left_s=stations(left),right_s=stations(right);
+      auto interpolate=[](const lanelet::BasicLineString3d& line,const std::vector<double>& s,double d) -> lanelet::BasicPoint3d {
+        if (d<=0) return line.front();
+        if (d>=s.back()) return line.back();
+        const auto upper=std::upper_bound(s.begin(),s.end(),d);
+        const std::size_t right=static_cast<std::size_t>(upper-s.begin()),left=right-1;
+        const double t=(d-s[left])/(s[right]-s[left]);
+        return line[left]+t*(line[right]-line[left]);
+      };
+      const double length=(left_s.back()+right_s.back())/2;
+      const std::size_t count=std::max<std::size_t>(1,static_cast<std::size_t>(std::ceil(length/parameters_.centerline_step_m)));
+      result.reserve(count+1);
+      for (std::size_t i=0;i<=count;++i) {
+        const double ratio=static_cast<double>(i)/count;
+        result.push_back((interpolate(left,left_s,ratio*left_s.back())+
+                          interpolate(right,right_s,ratio*right_s.back()))/2);
       }
     }
-    const auto first_line = route[first_lane].centerline3d().basicLineString();
-    appendPoint(message, projection.point);
-    double length_m = 0;
-    appendLine(message, first_line, projection.segment + 1, length_m);
-    for (std::size_t i = first_lane + 1; i < route.size() && length_m < parameters_.local_path_length_m; ++i)
-      appendLine(message, route[i].centerline3d().basicLineString(), 0, length_m);
+    return centerlines_.emplace(key,std::move(result)).first->second;
+  }
 
-    auto last = route.back();
-    while (length_m < parameters_.local_path_length_m) {
-      const auto successors = graph_->following(last, false);
-      if (successors.empty()) break;
-      const auto last_line = last.centerline3d().basicLineString();
-      const auto incoming = last_line.back() - last_line[last_line.size() - 2];
-      const double incoming_yaw = std::atan2(incoming.y(), incoming.x());
-      auto score = [&](const lanelet::ConstLanelet& next) {
-        const auto line = next.centerline3d().basicLineString();
-        const auto direction = line[1] - line[0];
-        return std::make_pair(1 - std::cos(std::atan2(direction.y(), direction.x()) - incoming_yaw), next.id());
-      };
-      const auto next = *std::min_element(successors.begin(), successors.end(),
-          [&](const lanelet::ConstLanelet& a, const lanelet::ConstLanelet& b) { return score(a) < score(b); });
-      const double previous_length_m = length_m;
-      appendLine(message, next.centerline3d().basicLineString(), 0, length_m);
-      reference_lanes_.push_back(next);
-      last = next;
-      if (length_m == previous_length_m) break;
+  Message reference(const nav_msgs::Odometry& ego,const Route& global_path) {
+    const auto& route=*global_path;
+    reference_spans_.clear();
+    const auto& position=ego.pose.pose.position;
+    const lanelet::BasicPoint2d ego_xy(position.x,position.y);
+    // GlobalPath starts with the predecessor and current lane. Never match a
+    // distant later checkpoint merely because its centerline crosses nearby.
+    std::size_t first_lane=0;
+    auto projection=project(referenceCenterline(route.front()),ego_xy);
+    for(std::size_t i=1;i<std::min<std::size_t>(2,route.size());++i) {
+      const auto next=project(referenceCenterline(route[i]),ego_xy);
+      if(next.squared_distance<projection.squared_distance) {first_lane=i;projection=next;}
     }
-    for (std::size_t i = 0; i + 1 < message.points.size(); ++i) {
-      const auto& from = message.points[i].pose.pose.position;
-      const auto& to = message.points[i + 1].pose.pose.position;
-      const double heading = std::atan2(to.y - from.y, to.x - from.x);
-      auto& orientation = message.points[i].pose.pose.orientation;
-      orientation.z = std::sin(heading / 2);
-      orientation.w = std::cos(heading / 2);
+    // Include ordered successors beyond the sampled horizon so the front
+    // overhang at the last sample is tested against its actual road polygon.
+    reference_corridor_.clear();
+    for(std::size_t i=first_lane;i<route.size();++i) {
+      reference_corridor_.push_back(route[i]);
+      if(i+1==route.size() || !connected(route[i],route[i+1])) break;
     }
-    if (message.points.size() > 1)
-      message.points.back().pose.pose.orientation = message.points[message.points.size() - 2].pose.pose.orientation;
+    Message message;appendPoint(message,projection.point);
+    double length_m=0;
+    for(std::size_t i=first_lane;i<route.size() && length_m<parameters_.local_path_length_m;++i) {
+      const auto& line=referenceCenterline(route[i]);
+      const auto& p=message.points.back().pose.pose.position;
+      const auto begin=project(line,{p.x,p.y});
+      const double span_begin=length_m;
+      reference_end_index_=i;
+      if(i+1<route.size() && adjacent(route[i],route[i+1])) {
+        const auto target_line=forwardLine(route,i+1);
+        const auto source_line=parallelLine(route,i+1,route[i]);
+        const auto target_projection=project(target_line,begin.point.head<2>());
+        Message source;appendPoint(source,begin.point);double source_length=0;
+        const auto source_projection=project(source_line,begin.point.head<2>());
+        appendLine(source,source_line,source_projection.segment+1,source_length);
+        Message target;appendPoint(target,target_projection.point);double target_length=0;
+        appendLine(target,target_line,target_projection.segment+1,target_length);
+        const double offset=std::sqrt(target_projection.squared_distance);
+        const double transition=std::max(parameters_.transition_length_m,
+            std::sqrt(6*offset/parameters_.maximum_curvature_per_m));
+        if(source.points.size()<2 || target.points.size()<2 ||
+            offset>parameters_.maximum_lane_offset_m || transition>source_length || transition>target_length) break;
+        const auto source_s=distances(source),target_s=distances(target);
+        for(double d=parameters_.sample_step_m;d<transition && length_m<parameters_.local_path_length_m;d+=parameters_.sample_step_m) {
+          const auto a=sample(source,source_s,d),b=sample(target,target_s,d);
+          const double w=blend(d/transition);
+          const lanelet::BasicPoint3d point(a.x+(b.x-a.x)*w,a.y+(b.y-a.y)*w,a.z+(b.z-a.z)*w);
+          appendLine(message,lanelet::BasicLineString3d{point},0,length_m);
+        }
+        if(length_m>=parameters_.local_path_length_m) break;
+        const auto end=sample(target,target_s,transition);
+        appendLine(message,lanelet::BasicLineString3d{{end.x,end.y,end.z}},0,length_m);
+        std::size_t target_index=i+1;
+        // Use arclength, including curved target segments, to locate the handoff lane.
+        Message prefix;appendPoint(prefix,target_projection.point);double prefix_length=0;
+        const auto& first_target_line=referenceCenterline(route[target_index]);
+        const auto first_projection=project(first_target_line,target_projection.point.head<2>());
+        appendLine(prefix,first_target_line,first_projection.segment+1,prefix_length);
+        double covered=prefix_length;
+        while(covered<transition && target_index+1<route.size() && connected(route[target_index],route[target_index+1])) {
+          ++target_index;
+          const auto& next=referenceCenterline(route[target_index]);
+          for(std::size_t j=1;j<next.size();++j) covered+=(next[j]-next[j-1]).head<2>().norm();
+        }
+        reference_end_index_=target_index;
+        if(length_m>=parameters_.local_path_length_m) break;
+        i=target_index-1;
+        continue;
+      } else {
+        appendLine(message,line,begin.segment+1,length_m);
+      }
+      reference_spans_.push_back({route[i],span_begin,length_m});
+      if(i+1==route.size() || length_m>=parameters_.local_path_length_m) break;
+      if(adjacent(route[i],route[i+1])) continue;
+      if(!follows(route[i],route[i+1])) break;
+      const auto& next_line=referenceCenterline(route[i+1]);
+      const auto& last=message.points.back().pose.pose.position;
+      if(std::hypot(last.x-next_line.front().x(),last.y-next_line.front().y())>
+          parameters_.maximum_join_gap_m) break;
+    }
+    if(message.points.size()>1) headings(message);
     return message;
   }
 
@@ -417,11 +778,15 @@ class PathPlannerSuhyeon {
   PathPlannerSuhyeonParameters parameters_;
   lanelet::traffic_rules::TrafficRulesPtr rules_;
   lanelet::routing::RoutingGraphUPtr graph_;
-  lanelet::ConstLanelets reference_lanes_;
+  std::vector<LaneSpan> reference_spans_;
+  lanelet::ConstLanelets reference_corridor_;
+  std::map<std::pair<lanelet::Id,bool>,lanelet::BasicLineString3d> centerlines_;
   std::unordered_map<std::uint32_t,Track> tracks_;
   node_pipeline::Visualizer<visualization_msgs::Marker> motion_visualizer_{"suhyeon_object_motion"};
   Message lane_change_;
   double handover_m_=0;
+  Route continuation_route_;
+  std::size_t reference_end_index_=0,continuation_index_=0;
   std::string mode_;
 };
 }  // namespace path_planner

@@ -6,10 +6,17 @@
 namespace path_planner {
 inline PathPlannerSuhyeonParameters loadPathPlannerSuhyeonParameters(const node_pipeline::ParamReader& params) {
   PathPlannerSuhyeonParameters value;
+  if (params.has("use_boundary_midpoint_centerline"))
+    value.use_boundary_midpoint_centerline=params.flag("use_boundary_midpoint_centerline");
+  if (params.has("centerline_step_m")) value.centerline_step_m=params.number("centerline_step_m");
+  if (!std::isfinite(value.centerline_step_m) || value.centerline_step_m<0.05 || value.centerline_step_m>1)
+    throw std::invalid_argument("centerline_step_m must be between 0.05 and 1 m");
   value.local_path_length_m = params.number("local_path_length_m");
   if (!std::isfinite(value.local_path_length_m) || value.local_path_length_m <= 0) throw std::invalid_argument("invalid local_path_length_m");
   value.sample_step_m = params.number("sample_step_m");
   if (!std::isfinite(value.sample_step_m) || value.sample_step_m <= 0) throw std::invalid_argument("invalid sample_step_m");
+  value.wheelbase_m=params.number("wheelbase_m");
+  if(!std::isfinite(value.wheelbase_m) || value.wheelbase_m<=0) throw std::invalid_argument("invalid wheelbase_m");
   value.vehicle_front_m = params.number("vehicle_front_m");
   if (!std::isfinite(value.vehicle_front_m) || value.vehicle_front_m <= 0) throw std::invalid_argument("invalid vehicle_front_m");
   value.vehicle_rear_m = params.number("vehicle_rear_m");
@@ -22,14 +29,32 @@ inline PathPlannerSuhyeonParameters loadPathPlannerSuhyeonParameters(const node_
   if (!std::isfinite(value.static_speed_mps) || value.static_speed_mps <= 0) throw std::invalid_argument("invalid static_speed_mps");
   value.dynamic_speed_mps = params.number("dynamic_speed_mps");
   if (!std::isfinite(value.dynamic_speed_mps) || value.dynamic_speed_mps <= 0) throw std::invalid_argument("invalid dynamic_speed_mps");
+  value.dynamic_confirmation_sec = params.number("dynamic_confirmation_sec");
+  value.static_confirmation_sec = params.number("static_confirmation_sec");
+  if (!std::isfinite(value.dynamic_confirmation_sec) || value.dynamic_confirmation_sec <= 0 ||
+      !std::isfinite(value.static_confirmation_sec) || value.static_confirmation_sec <= 0)
+    throw std::invalid_argument("invalid object motion confirmation duration");
   value.track_expiry_sec = params.number("track_expiry_sec");
   if (!std::isfinite(value.track_expiry_sec) || value.track_expiry_sec <= 0) throw std::invalid_argument("invalid track_expiry_sec");
   value.dynamic_prediction_sec = params.number("dynamic_prediction_sec");
   if (!std::isfinite(value.dynamic_prediction_sec) || value.dynamic_prediction_sec <= 0) throw std::invalid_argument("invalid dynamic_prediction_sec");
   value.avoidance_speed_mps = params.number("avoidance_speed_mps");
   if (!std::isfinite(value.avoidance_speed_mps) || value.avoidance_speed_mps <= 0) throw std::invalid_argument("invalid avoidance_speed_mps");
+  value.maximum_lateral_acceleration_mps2=params.number("maximum_lateral_acceleration_mps2");
+  if(!std::isfinite(value.maximum_lateral_acceleration_mps2) || value.maximum_lateral_acceleration_mps2<=0)
+    throw std::invalid_argument("invalid maximum_lateral_acceleration_mps2");
   value.transition_length_m = params.number("transition_length_m");
   if (!std::isfinite(value.transition_length_m) || value.transition_length_m <= 0) throw std::invalid_argument("invalid transition_length_m");
+  value.maximum_curvature_per_m=params.number("maximum_curvature_per_m");
+  value.maximum_lane_offset_m=params.number("maximum_lane_offset_m");
+  value.maximum_join_gap_m=params.number("maximum_join_gap_m");
+  value.completion_lateral_m=params.number("completion_lateral_m");
+  value.completion_heading_rad=params.number("completion_heading_rad");
+  for(double number:{value.maximum_curvature_per_m,value.maximum_lane_offset_m,
+                     value.maximum_join_gap_m,value.completion_lateral_m,value.completion_heading_rad})
+    if(!std::isfinite(number) || number<=0) throw std::invalid_argument("invalid avoidance geometry limit");
+  if(value.maximum_curvature_per_m>std::tan(0.6981317007977318)/value.wheelbase_m || value.completion_heading_rad>0.5)
+    throw std::invalid_argument("avoidance geometry exceeds vehicle limits");
   value.stop_buffer_m = params.number("stop_buffer_m");
   if (!std::isfinite(value.stop_buffer_m) || value.stop_buffer_m <= 0) throw std::invalid_argument("invalid stop_buffer_m");
   value.stopping_deceleration_mps2 = params.number("stopping_deceleration_mps2");
