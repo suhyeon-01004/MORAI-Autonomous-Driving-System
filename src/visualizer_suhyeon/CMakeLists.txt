@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.0.2)
+project(visualizer_suhyeon)
+find_package(catkin REQUIRED COMPONENTS node_pipeline roscpp geometry_msgs visualization_msgs nav_msgs interfaces)
+np_add_nodes()
+install(DIRECTORY launch rviz urdf DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+install(PROGRAMS launch.sh DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+install(PROGRAMS scripts/sudo_askpass.sh DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/scripts)
