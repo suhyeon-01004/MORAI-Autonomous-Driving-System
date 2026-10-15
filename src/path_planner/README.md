@@ -8,7 +8,7 @@ Checkpoint → GlobalPath → Prediction → LocalPath의 네 Stage 파이프라
 | 노드 | `path_planner_node` |
 | 구독 | `/localization/ego`, `/vehicle/competition_status`, `/objects`, `/tf`, `/sensors/imu/data`, `/section_annotation` |
 | 발행 | `/local_path` (`map`, 입력 조립 기준 stamp; 각 point pose header 포함) |
-| 실행 | 20 Hz 주기 |
+| 실행 | 30 Hz 주기 |
 
 `launch.sh`가 ROS·워크스페이스 환경을 준비하고 자기 노드만 실행한다.
 
