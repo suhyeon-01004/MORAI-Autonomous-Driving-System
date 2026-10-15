@@ -10,6 +10,7 @@ struct Fixture {
   pp::Route route;
   pp::RoundaboutSuhyeonParameters p;
   Fixture() {
+    ros::Time::init();
     lanelet::Lanelet approach(1,lanelet::LineString3d(2,{lanelet::Point3d(3,-2,-40,0),lanelet::Point3d(4,-2,40,0)}),
         lanelet::LineString3d(5,{lanelet::Point3d(6,2,-40,0),lanelet::Point3d(7,2,40,0)}));
     shared.map->add(approach);route=lanelet::routing::LaneletPath({approach});
@@ -130,4 +131,36 @@ TEST(RoundaboutSuhyeon, ActualMapApproachAndRingStayOnExistingLaneletCenterlines
     }
     EXPECT_LT(closest,1e-6);
   }
+}
+
+TEST(RoundaboutSuhyeon, ApproachBrakesByDistanceWithoutEarlyFifteenKphCruiseCap) {
+  Fixture f;pp::RoundaboutSuhyeon core(f.p,f.shared);interfaces::CompetitionVehicleStatus status;
+  const auto far=core.process(f.ego(1,-35),status,f.objects(1),f.route);
+  EXPECT_GT(far.points.front().velocity,f.p.cruise_speed_mps);
+  EXPECT_LE(far.points.front().velocity,f.p.approach_speed_mps);
+  const auto near=core.process(f.ego(2,-18),status,f.objects(2),f.route);
+  EXPECT_LT(near.points.front().velocity,far.points.front().velocity);
+}
+
+TEST(RoundaboutSuhyeon, AcceptsTimeSeparatedPassageWhileNpcRemainsInCirculatingRoad) {
+  Fixture f;pp::RoundaboutSuhyeon core(f.p,f.shared);interfaces::CompetitionVehicleStatus status;
+  auto observe=[&](double time) {
+    const double leader_angle=1.2+0.2*(time-1),next_angle=-1.5+1.2*(time-1);
+    auto objects=f.objects(time,{leader_angle,next_angle});
+    auto& next=objects.objects.back();next.velocity.x=12*std::cos(next_angle);next.velocity.y=12*std::sin(next_angle);
+    return core.process(f.ego(time),status,objects,f.route);
+  };
+  observe(1);observe(1.3);observe(1.4);
+  EXPECT_FALSE(stopped(observe(1.7)));
+}
+
+TEST(RoundaboutSuhyeon, RejectsVehicleThatWouldOverlapLaterInCompleteEntry) {
+  Fixture f;pp::RoundaboutSuhyeon core(f.p,f.shared);interfaces::CompetitionVehicleStatus status;
+  auto observe=[&](double time) {
+    const double angle=-0.82+0.2*(time-1);
+    return core.process(f.ego(time),status,f.objects(time,{angle}),f.route);
+  };
+  observe(1);observe(1.3);
+  EXPECT_TRUE(stopped(observe(1.4)));
+  EXPECT_TRUE(stopped(observe(1.7)));
 }

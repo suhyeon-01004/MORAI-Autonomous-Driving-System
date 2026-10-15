@@ -26,6 +26,9 @@ inline RoundaboutSuhyeonParameters loadRoundaboutSuhyeonParameters(const node_pi
   if(!std::isfinite(p.activation_radius_m))throw std::invalid_argument("nonfinite activation_radius_m");
   p.exit_radius_m=params.number("exit_radius_m");
   if(!std::isfinite(p.exit_radius_m))throw std::invalid_argument("nonfinite exit_radius_m");
+  p.approach_speed_mps=params.number("approach_speed_mps");
+  if(!std::isfinite(p.approach_speed_mps) || p.approach_speed_mps<=0 || p.approach_speed_mps>60.0/3.6)
+    throw std::invalid_argument("invalid approach_speed_mps");
   p.cruise_speed_mps=params.number("cruise_speed_mps");
   if(!std::isfinite(p.cruise_speed_mps))throw std::invalid_argument("nonfinite cruise_speed_mps");
   p.acceleration_mps2=params.number("acceleration_mps2");

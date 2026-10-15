@@ -2,6 +2,10 @@
 #include <path_planner/banks/shared_map.hpp>
 #include <path_planner/libraries/types.hpp>
 #include <ros/console.h>
+#include <node_pipeline/extension.hpp>
+#include <visualization_msgs/Marker.h>
+#include <array>
+#include <string>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -16,7 +20,7 @@ struct RoundaboutSuhyeonParameters {
   double stop_x_m=-99.2657, stop_y_m=317.7913;
   double merge_x_m=-96, merge_y_m=326;
   double activation_radius_m=100, exit_radius_m=50;
-  double cruise_speed_mps=15.0/3.6, acceleration_mps2=1.2, deceleration_mps2=2;
+  double cruise_speed_mps=15.0/3.6, approach_speed_mps=60.0/3.6, acceleration_mps2=1.2, deceleration_mps2=3;
   double vehicle_front_m=3.845008, vehicle_rear_m=0.79, vehicle_half_width_m=1.080418;
   double stop_buffer_m=1, stop_tolerance_m=0.6, stopped_speed_mps=0.15;
   double minimum_stop_sec=1, gap_confirmation_sec=0.4, gap_margin_sec=1;
@@ -53,6 +57,7 @@ class RoundaboutSuhyeon {
     auto line=reference(*route,origin);
     Message path=message(line);
     update(objects,now);
+    publishMotion(objects,ego);
     if(radius>p_.activation_radius_m && phase_==Phase::Approach) return path;
     if(!initialized_) {
       // Starting after the entry must not request a stop in the circulating lane.
@@ -66,7 +71,7 @@ class RoundaboutSuhyeon {
       double station=0;
       for(std::size_t i=0;i<path.points.size();++i) {
         if(i)station+=(line[i]-line[i-1]).head<2>().norm();
-        path.points[i].velocity=std::min(p_.cruise_speed_mps,
+        path.points[i].velocity=std::min(p_.approach_speed_mps,
             std::sqrt(2*p_.deceleration_mps2*std::max(0.0,stopping_distance-station)));
       }
       if(stopping_distance<=p_.stop_tolerance_m)setSpeed(path,0);
@@ -81,7 +86,8 @@ class RoundaboutSuhyeon {
       const double distance=project(line,{p_.merge_x_m,p_.merge_y_m,position.z}).station+
           p_.vehicle_rear_m+p_.tail_clearance_m;
       const double required=arrivalTime(distance)+p_.gap_margin_sec;
-      if(gapOpen(required)) {
+      required_sec_=required;
+      if(gapOpen(line,required)) {
         if(gap_since_<0)gap_since_=now;
         if(now-gap_since_>=p_.gap_confirmation_sec) {phase_=Phase::Enter;ROS_INFO("[roundabout_suhyeon] merge gap accepted");}
       } else gap_since_=-1;
@@ -111,6 +117,56 @@ class RoundaboutSuhyeon {
     return path;
   }
  private:
+  void publishMotion(const interfaces::Objects& objects,const nav_msgs::Odometry& ego) {
+    visualization_msgs::Marker marker;
+    marker.header = objects.header;
+    marker.ns = "suhyeon_object_motion";
+    marker.type = visualization_msgs::Marker::LINE_LIST;
+    marker.action = objects.objects.empty() ? visualization_msgs::Marker::DELETE : visualization_msgs::Marker::ADD;
+    marker.pose.orientation.w = 1;
+    marker.scale.x = 0.28;
+    marker.color.a = 1;
+    marker.lifetime = ros::Duration(0.5);
+    for (const auto& object : objects.objects) {
+      const auto track = tracks_.find(object.id);
+      std_msgs::ColorRGBA color;
+      color.a = 1;
+      if (track != tracks_.end() && track->second.velocity_known && std::hypot(track->second.vx,track->second.vy)>0.8) { color.r = 1; color.g = 0.15; color.b = 0.15; }
+      else if (track != tracks_.end() && track->second.velocity_known && std::hypot(track->second.vx,track->second.vy)<0.3) { color.r = 0.15; color.g = 0.55; color.b = 1; }
+      else { color.r = 1; color.g = 0.85; color.b = 0.1; }
+      const auto& q = object.bbox_pose.orientation;
+      std::array<geometry_msgs::Point, 8> corners;
+      for (unsigned i = 0; i < corners.size(); ++i) {
+        const double x = (i & 1 ? 0.5 : -0.5)*object.bbox_size.x;
+        const double y = (i & 2 ? 0.5 : -0.5)*object.bbox_size.y;
+        const double z = (i & 4 ? 0.5 : -0.5)*object.bbox_size.z;
+        auto& p = corners[i];
+        p.x = object.bbox_pose.position.x + (1-2*(q.y*q.y+q.z*q.z))*x + 2*(q.x*q.y-q.w*q.z)*y + 2*(q.x*q.z+q.w*q.y)*z;
+        p.y = object.bbox_pose.position.y + 2*(q.x*q.y+q.w*q.z)*x + (1-2*(q.x*q.x+q.z*q.z))*y + 2*(q.y*q.z-q.w*q.x)*z;
+        p.z = object.bbox_pose.position.z + 2*(q.x*q.z-q.w*q.y)*x + 2*(q.y*q.z+q.w*q.x)*y + (1-2*(q.x*q.x+q.y*q.y))*z;
+      }
+      for (unsigned i = 0; i < corners.size(); ++i) {
+        for (unsigned axis = 0; axis < 3; ++axis) {
+          const unsigned neighbor = i ^ (1u << axis);
+          if (neighbor <= i) continue;
+          marker.points.push_back(corners[i]); marker.colors.push_back(color);
+          marker.points.push_back(corners[neighbor]); marker.colors.push_back(color);
+        }
+      }
+    }
+    motion_visualizer_.publish(marker);
+    visualization_msgs::Marker text;
+    text.header=ego.header;text.ns="roundabout_status";text.id=1;
+    text.type=visualization_msgs::Marker::TEXT_VIEW_FACING;text.action=visualization_msgs::Marker::ADD;
+    text.pose.position=ego.pose.pose.position;text.pose.position.z+=3;
+    text.pose.orientation.w=1;text.scale.z=1;text.color.r=1;text.color.g=1;text.color.a=1;
+    text.lifetime=ros::Duration(0.5);
+    text.text=phase_==Phase::Approach?"Roundabout: approach":phase_==Phase::Wait?"Roundabout: WAIT":phase_==Phase::Enter?"Roundabout: ENTER":"Roundabout: FOLLOW";
+    if(phase_==Phase::Wait)text.text+="\n"+wait_reason_+" id="+std::to_string(blocking_id_)+
+        "\nnext="+std::to_string(arrival_sec_)+"s need="+std::to_string(required_sec_)+"s";
+    motion_visualizer_.publish(text);
+  }
+
   static void append(Line& line,const Point& point) {
     if(line.empty() || (point-line.back()).head<2>().norm()>1e-6)line.push_back(point);
   }
@@ -197,18 +253,29 @@ class RoundaboutSuhyeon {
     return distance<=ramp?std::sqrt(2*distance/p_.acceleration_mps2):
         p_.cruise_speed_mps/p_.acceleration_mps2+(distance-ramp)/p_.cruise_speed_mps;
   }
-  bool gapOpen(double required) const {
+  bool gapOpen(const Line& line,double required) {
+    wait_reason_="gap open";blocking_id_=0;arrival_sec_=std::numeric_limits<double>::infinity();
     for(const auto& entry:tracks_) {
       const auto& t=entry.second;const auto& o=t.object;
       const auto q=forecast(t,0);
       if(q.distance>p_.ring_match_distance_m+o.bbox_size.y/2)continue;
       const double half=o.bbox_size.x/2;
-      if(std::min(wrap(q.station-merge_station_),wrap(merge_station_-q.station))<half+p_.tail_clearance_m)return false;
-      if(!t.velocity_known)return false;
+      if(std::min(wrap(q.station-merge_station_),wrap(merge_station_-q.station))<half+p_.tail_clearance_m) {wait_reason_="vehicle near merge";blocking_id_=o.id;return false;}
+      if(!t.velocity_known) {wait_reason_="velocity pending";blocking_id_=o.id;return false;}
       const double speed=t.vx*std::cos(q.yaw)+t.vy*std::sin(q.yaw);
       if(std::abs(speed)<0.2)continue;
       const double distance=speed>0?wrap(merge_station_-q.station):wrap(q.station-merge_station_);
-      if((distance-half)/std::abs(speed)<required)return false;
+      const double arrival=(distance-half)/std::abs(speed);
+      arrival_sec_=std::min(arrival_sec_,arrival);
+      // A car reaching the merge before Ego is not necessarily a conflict:
+      // it may already have passed when Ego arrives. Compare both footprints
+      // at the same time over the complete entry instead of requiring an empty
+      // merge point throughout the whole launch interval.
+      if(collision(line,0,p_.cruise_speed_mps,t,required)) {
+        wait_reason_="predicted entry collision";blocking_id_=o.id;
+        ROS_INFO_THROTTLE(1.0,"[roundabout_suhyeon] waiting: object=%u arrival=%.1fs entry_window=%.1fs",o.id,arrival,required);
+        return false;
+      }
     }
     return true;
   }
@@ -232,9 +299,9 @@ class RoundaboutSuhyeon {
     if(track.velocity_known){q.point.x()+=track.vx*time;q.point.y()+=track.vy*time;}
     return q;
   }
-  bool collision(const Line& line,double speed,double target,const Track& track) const {
+  bool collision(const Line& line,double speed,double target,const Track& track,double horizon=-1) const {
     const auto& o=track.object;
-    for(double time=0;time<=p_.collision_horizon_sec;time+=0.25) {
+    for(double time=0;time<=(horizon>0?horizon:p_.collision_horizon_sec);time+=0.1) {
       const auto ego=sample(line,travel(speed,target,time));
       const auto prediction=forecast(track,time);
       const Point object=prediction.point;const double yaw=prediction.yaw;
@@ -252,6 +319,9 @@ class RoundaboutSuhyeon {
     }
     return false;
   }
+  node_pipeline::Visualizer<visualization_msgs::Marker> motion_visualizer_{"suhyeon_object_motion"};
+  std::string wait_reason_="observing";std::uint32_t blocking_id_=0;
+  double required_sec_=0,arrival_sec_=std::numeric_limits<double>::infinity();
   RoundaboutSuhyeonParameters p_;Line ring_;double ring_length_=0,merge_station_=0;
   std::map<std::uint32_t,Track> tracks_;Phase phase_=Phase::Approach;
   bool initialized_=false;double stopped_since_=-1,gap_since_=-1,now_sec_=0;

@@ -11,9 +11,10 @@ merge_x_m: -96
 merge_y_m: 326
 activation_radius_m: 100
 exit_radius_m: 50
+approach_speed_mps: 16.666666666666668
 cruise_speed_mps: 4.166666666666667
 acceleration_mps2: 1.2
-deceleration_mps2: 2
+deceleration_mps2: 3.0
 vehicle_front_m: 3.845008
 vehicle_rear_m: 0.79
 vehicle_half_width_m: 1.080418
