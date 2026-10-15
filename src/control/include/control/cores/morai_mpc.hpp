@@ -1,5 +1,6 @@
 #pragma once
 #include <ros/console.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 #include <osqp.h>
 #include <geometry_msgs/PoseStamped.h>
 #include <geometry_msgs/TwistStamped.h>
@@ -145,6 +146,7 @@ struct Parameters {
   LateralParameters lateral;
   LongitudinalMpcConfig longitudinal;
   SteeringPredictionParameters steering_prediction;
+  double reference_history_length_m = 4.0;
   double minimum_control_dt_sec = 0.005;
   double maximum_control_dt_sec = 0.10;
 };
@@ -1042,6 +1044,69 @@ inline double AutowareLateral::calculate(const control::autoware_ai_mpc::autowar
 #include <utility>
 
 namespace control {
+// Geometry retained from the same previously supplied reference, never ego breadcrumbs.
+class MpcPathHistory {
+ public:
+  interfaces::Path update(const interfaces::Path& path, const nav_msgs::Odometry& ego, double length_m) {
+    tf2::Transform world;
+    tf2::fromMsg(ego.pose.pose, world);
+    const auto inverse = world.inverse();
+    interfaces::Path result = path;
+    if (length_m > 0 && points_.size() > 1) {
+      tf2::Transform first;
+      tf2::fromMsg(path.points.front().pose.pose, first);
+      const auto origin = (world * first).getOrigin();
+      double best = std::numeric_limits<double>::infinity(), station = 0, nearest = 0;
+      std::vector<double> stations(points_.size(), 0);
+      for (std::size_t i = 1; i < points_.size(); ++i) {
+        const auto delta = points_[i].getOrigin() - points_[i-1].getOrigin();
+        const double squared = delta.x()*delta.x()+delta.y()*delta.y();
+        const double segment = std::sqrt(squared);
+        stations[i] = station + segment;
+        if (squared > 0) {
+          const auto relative = origin - points_[i-1].getOrigin();
+          const double t = std::max(0.0, std::min(1.0,
+              (relative.x()*delta.x()+relative.y()*delta.y())/squared));
+          const auto error = points_[i-1].getOrigin()+t*delta-origin;
+          const double distance = error.x()*error.x()+error.y()*error.y();
+          if (distance < best) {best=distance;nearest=station+t*segment;}
+        }
+        station += segment;
+      }
+      // A different reference corridor must not inherit an unrelated historical tail.
+      if (best < 0.25) {
+        std::vector<interfaces::PathPoint> prefix;
+        for (double d = std::max(0.0, nearest-length_m); d < nearest-0.01; d += 0.25) {
+          const auto upper = std::upper_bound(stations.begin(), stations.end(), d);
+          const std::size_t right = std::min(stations.size()-1,
+              std::max<std::size_t>(1, upper-stations.begin()));
+          const std::size_t left = right-1;
+          const double t = (d-stations[left])/(stations[right]-stations[left]);
+          tf2::Transform pose;
+          pose.setOrigin(points_[left].getOrigin().lerp(points_[right].getOrigin(), t));
+          pose.setRotation(points_[left].getRotation().slerp(points_[right].getRotation(), t));
+          auto point = path.points.front();
+          tf2::toMsg(inverse*pose, point.pose.pose);
+          prefix.push_back(point);
+        }
+        result.points.insert(result.points.begin(), prefix.begin(), prefix.end());
+      }
+    }
+    points_.clear();
+    // Bound memory by spatial sampling even when repeated calls advance millimetres.
+    for (const auto& point : result.points) {
+      tf2::Transform pose;
+      tf2::fromMsg(point.pose.pose, pose);
+      pose = world*pose;
+      if (points_.empty() || (pose.getOrigin()-points_.back().getOrigin()).length() >= 0.2)
+        points_.push_back(pose);
+    }
+    return result;
+  }
+ private:
+  std::vector<tf2::Transform> points_;
+};
+
 class MoraiMpc {
  public:
   explicit MoraiMpc(autoware_ai_mpc::Parameters parameters = {})
@@ -1075,8 +1140,9 @@ class MoraiMpc {
     // not a longitudinal horizon reference for this controller.
     const double speed_mps = ego.twist.twist.linear.x;
     control::autoware_ai_mpc::autoware::Lane waypoints;
-    waypoints.waypoints.reserve(path.points.size());
-    for (const auto& point : path.points) {
+    const auto reference = path_history_.update(path, ego, parameters_.reference_history_length_m);
+    waypoints.waypoints.reserve(reference.points.size());
+    for (const auto& point : reference.points) {
       control::autoware_ai_mpc::autoware::Waypoint waypoint;
       waypoint.pose = point.pose;
       waypoint.twist.twist.linear.x = std::max(0.5, std::abs(speed_mps));
@@ -1104,6 +1170,7 @@ class MoraiMpc {
 
  private:
   autoware_ai_mpc::Parameters parameters_;
+  MpcPathHistory path_history_;
   autoware_ai_mpc::AutowareLateral lateral_;
   autoware_ai_mpc::LongitudinalMpc longitudinal_;
   autoware_ai_mpc::SteeringPrediction steering_;
