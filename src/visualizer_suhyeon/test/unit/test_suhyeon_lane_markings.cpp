@@ -196,3 +196,26 @@ TEST(LaneMarkings, RejectsDerivedDistancesAndSpacingThatOverflow) {
                std::invalid_argument);
   std::remove(filename);
 }
+
+TEST(SuhyeonLaneMarkings, LoadsSixteenCheckpointPositionsAndRejectsMissingRows) {
+  char map_file[]="/tmp/suhyeon-checkpoint-map-XXXXXX";
+  char csv_file[]="/tmp/suhyeon-checkpoint-csv-XXXXXX";
+  const int map_fd=mkstemp(map_file),csv_fd=mkstemp(csv_file);
+  ASSERT_GE(map_fd,0);ASSERT_GE(csv_fd,0);close(map_fd);close(csv_fd);
+  std::ofstream(map_file) << R"(<osm version="0.6"><node id="1"><tag k="local_x" v="0"/><tag k="local_y" v="0"/><tag k="local_z" v="0"/></node><node id="2"><tag k="local_x" v="10"/><tag k="local_y" v="0"/><tag k="local_z" v="0"/></node><way id="3"><nd ref="1"/><nd ref="2"/><tag k="type" v="line_thin"/><tag k="subtype" v="solid"/><tag k="mgeo:geometry" v="original"/></way></osm>)";
+  {
+    std::ofstream csv(csv_file);csv << "x,y,z,yaw,lanelet_id\n";
+    for(int i=0;i<16;++i) csv << i << ',' << 2*i << ",28,0,1000\n";
+  }
+  const auto params=node_pipeline::ParamReader::fromString(std::string("map_file: ")+map_file+
+      "\ncheckpoints_file: "+csv_file+"\ndash_length_m: 3\ndash_gap_m: 3\ndouble_line_gap_m: 0.15\nline_width_m: 0.12\nflatten_z: true\n");
+  const auto result=visualizer_suhyeon::loadLaneMarkingsParameters(params);
+  ASSERT_EQ(result.checkpoints.size(),16u);
+  EXPECT_DOUBLE_EQ(result.checkpoints.front().x,0);
+  EXPECT_DOUBLE_EQ(result.checkpoints.back().x,15);
+  EXPECT_DOUBLE_EQ(result.checkpoints.back().y,30);
+  EXPECT_DOUBLE_EQ(result.checkpoints.back().z,28);
+  std::ofstream(csv_file) << "x,y,z,yaw,lanelet_id\n0,0,28,0,1000\n";
+  EXPECT_THROW(visualizer_suhyeon::loadLaneMarkingsParameters(params),std::exception);
+  std::remove(map_file);std::remove(csv_file);
+}
