@@ -8,9 +8,9 @@ roi:
     "5": suhyeon_road_roi.hpp
     "6": suhyeon_road_roi.hpp
     "7": suhyeon_road_roi.hpp
-    "8": suhyeon_road_roi.hpp
-    "9": suhyeon_road_roi.hpp
-    "10": suhyeon_road_roi.hpp
+    "8": roundabout_road_roi.hpp
+    "9": roundabout_road_roi.hpp
+    "10": roundabout_road_roi.hpp
     "11": suhyeon_road_roi.hpp
     "12": suhyeon_road_roi.hpp
     "13": suhyeon_road_roi.hpp
