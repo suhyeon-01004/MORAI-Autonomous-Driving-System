@@ -1,0 +1,9 @@
+association_gate_m: 2.5
+shape_weight: 0.2
+max_age_sec: 0.8
+history_size: 21
+min_velocity_observations: 8
+minimum_velocity_span_sec: 1.0
+pair_baseline_sec: 0.3
+history_window_sec: 2.0
+min_acceleration_observations: 8
