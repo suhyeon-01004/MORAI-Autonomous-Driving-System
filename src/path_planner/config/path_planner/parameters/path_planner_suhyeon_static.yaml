@@ -1,7 +1,7 @@
 # Temporary centerline experiment. Set false and restart to restore the previous geometry.
 use_boundary_midpoint_centerline: false
 centerline_step_m: 0.25
-local_path_length_m: 55
+local_path_length_m: 75
 sample_step_m: 0.5
 wheelbase_m: 3.0
 vehicle_front_m: 3.845008
@@ -16,9 +16,9 @@ track_expiry_sec: 1.0
 dynamic_prediction_sec: 3.0
 avoidance_speed_mps: 6.0
 maximum_lateral_acceleration_mps2: 1.5
-avoidance_lead_m: 2.0
-transition_length_m: 10.0
-return_transition_length_m: 14.0
+avoidance_lead_m: 3.0
+transition_length_m: 12.0
+return_transition_length_m: 30.0
 maximum_curvature_per_m: 0.25
 maximum_lane_offset_m: 6.0
 maximum_join_gap_m: 1.5
