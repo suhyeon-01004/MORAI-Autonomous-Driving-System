@@ -48,7 +48,7 @@ TEST(HighwaySuhyeon, ActualHighwayRouteProvidesEntryTwoChangesAndExit){const std
  for(const auto& pair:transitions){const auto source=shared.map->laneletLayer.get(pair.first),target=shared.map->laneletLayer.get(pair.second);auto left=graph->left(source),right=graph->right(source);ASSERT_TRUE((left&&*left==target)||(right&&*right==target))<<pair.first;
   lanelet::ConstLanelets lanes={source,target};lanelet::ConstLanelet next=target;for(int i=0;i<10;++i){auto following=graph->following(next,false);if(following.empty())break;next=following.front();lanes.push_back(next);}
   pp::Route route=lanelet::routing::LaneletPath(lanes);p.cruise_speed_mps=p.entry_speed_mps;p.gap_confirmation_sec=.3;pp::HighwaySuhyeon core(p,shared);nav_msgs::Odometry ego;ego.pose.pose.orientation.w=1;const auto q=source.centerline3d().front();ego.pose.pose.position.x=q.x();ego.pose.pose.position.y=q.y();ego.pose.pose.position.z=q.z();interfaces::CompetitionVehicleStatus status;status.velocity_x_mps=10;interfaces::Objects objects;
-  ego.header.stamp.fromSec(1);core.process(ego,status,objects,route);ego.header.stamp.fromSec(1.5);auto path=core.process(ego,status,objects,route);if(pair.first==112963){ASSERT_EQ(path.points.size(),2u);EXPECT_EQ(path.points.front().velocity,0);}else EXPECT_GT(path.points.size(),3u)<<pair.first;
+  ego.header.stamp.fromSec(1);core.process(ego,status,objects,route);ego.header.stamp.fromSec(1.5);auto path=core.process(ego,status,objects,route);EXPECT_GT(path.points.size(),3u)<<pair.first;
  }
 }
 TEST(HighwaySuhyeon, AttemptsNextLaneImmediatelyAfterEachCompletedChange){HighwayFixture f;
@@ -193,4 +193,28 @@ TEST(HighwaySuhyeon, LaneChangeHasLowerLateralDemandAtDesignSpeed){HighwayFixtur
  double largest=0;
  for(std::size_t i=1;i+1<path.points.size();++i){const auto&a=path.points[i-1].pose.pose.position;const auto&b=path.points[i].pose.pose.position;const auto&d=path.points[i+1].pose.pose.position;double ux=b.x-a.x,uy=b.y-a.y,vx=d.x-b.x,vy=d.y-b.y;double denominator=std::hypot(ux,uy)*std::hypot(vx,vy)*std::hypot(d.x-a.x,d.y-a.y);if(denominator>1e-9)largest=std::max(largest,2*std::abs(ux*vy-uy*vx)/denominator*f.params.entry_speed_mps*f.params.entry_speed_mps);}
  EXPECT_GT(maximumY(path),3);EXPECT_LE(largest,f.params.maximum_lateral_acceleration_mps2*1.05);
+}
+
+TEST(HighwaySuhyeon, UnavailableChangeKeepsCurrentLaneAndCanRetry){
+ HighwayFixture f;pp::HighwaySuhyeon core(f.params,f.shared);
+ auto blocked=core.process(f.ego(1,540),f.status(),f.objects(1,550,10,false),f.route);
+ ASSERT_GT(blocked.points.size(),1u);EXPECT_GT(blocked.points.front().velocity,0);
+ EXPECT_NEAR(maximumY(blocked),0,1e-6);EXPECT_GT(blocked.points.back().pose.pose.position.x,590);
+ // A new feasible position is evaluated normally; no terminal state was latched.
+ core.process(f.ego(2),f.status(),f.objects(2),f.route);
+ EXPECT_GT(maximumY(core.process(f.ego(2.5),f.status(),f.objects(2.5),f.route)),3);
+}
+TEST(HighwaySuhyeon, RecordedEntryStopPositionRetainsForwardPath){
+ const std::string root=NP_PACKAGE_DIR;
+ auto params=pp::loadHighwaySuhyeonParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/highway_suhyeon.yaml",root));
+ pp::SharedMap shared(pp::loadSharedMapParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/shared_map.yaml",root)));
+ pp::HighwaySuhyeon core(params,shared);nav_msgs::Odometry ego;ego.header.stamp.fromSec(1);
+ ego.pose.pose.position.x=62.55;ego.pose.pose.position.y=216.26;
+ ego.pose.pose.orientation.z=-std::sqrt(.5);ego.pose.pose.orientation.w=std::sqrt(.5);
+ interfaces::CompetitionVehicleStatus status;interfaces::Objects objects;
+ pp::Route route=lanelet::routing::LaneletPath({shared.map->laneletLayer.get(96938)});
+ auto path=core.process(ego,status,objects,route);
+ ASSERT_GT(path.points.size(),20u);
+ ego.header.stamp.fromSec(2);path=core.process(ego,status,objects,route);
+ ASSERT_GT(path.points.size(),20u);EXPECT_GT(path.points.front().velocity,0);EXPECT_LT(path.points.back().pose.pose.position.y,ego.pose.pose.position.y-30);
 }

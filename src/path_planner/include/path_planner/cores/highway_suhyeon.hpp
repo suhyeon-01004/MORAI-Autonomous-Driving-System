@@ -332,6 +332,28 @@ class HighwaySuhyeon {
         if((point-line.back()).head<2>().norm()>1e-6) line.push_back(point);
       source=*next;
     }
+    // Source-lane successors remain usable after adjacency to the target ends.
+    // Extend them independently instead of treating a lanelet split as road end.
+    double length=0;
+    for(std::size_t i=1;i<line.size();++i)length+=(line[i]-line[i-1]).head<2>().norm();
+    for(unsigned step=0;step<40 && length<planning_length_m_*2;++step) {
+      const auto following=graph_->following(source,false);if(following.empty())break;
+      const auto tail=referenceCenterline(source);
+      const auto direction=(tail.back()-tail[tail.size()-2]).head<2>().normalized().eval();
+      auto next=following.front();double best=-2;
+      for(const auto& candidate:following) {
+        const auto& points=referenceCenterline(candidate);
+        const double alignment=direction.dot((points[1]-points[0]).head<2>().normalized());
+        if(alignment>best){best=alignment;next=candidate;}
+      }
+      if(!connected(source,next))break;
+      const auto& points=referenceCenterline(next);
+      for(const auto& point:points) {
+        const double distance=(point-line.back()).head<2>().norm();
+        if(distance>1e-6){length+=distance;line.push_back(point);}
+      }
+      source=next;
+    }
     return line;
   }
   Message reference(const nav_msgs::Odometry& ego,const Route& global_path) {
@@ -369,7 +391,12 @@ class HighwaySuhyeon {
             std::sqrt(6*offset/parameters_.maximum_curvature_per_m),
             planning_speed_mps_*std::sqrt(6*offset/parameters_.maximum_lateral_acceleration_mps2)});
         if(source.points.size()<2 || target.points.size()<2 ||
-            offset>parameters_.maximum_lane_offset_m || transition>source_length || transition>target_length) break;
+            offset>parameters_.maximum_lane_offset_m || transition>source_length || transition>target_length) {
+          // An unavailable lane-change candidate must not erase the current lane.
+          appendLine(message,source_line,source_projection.segment+1,length_m);
+          if(message.points.size()>1)headings(message);
+          return message;
+        }
         const auto source_s=distances(source),target_s=distances(target);
         target_lane_id_=route[i+1].id();target_path_=target;transition_m_=transition;change_begin_m_=length_m;
         waiting_path_=message;double waiting_length=length_m;
