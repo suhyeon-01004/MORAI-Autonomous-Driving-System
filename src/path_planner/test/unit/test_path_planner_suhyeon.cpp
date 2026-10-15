@@ -614,3 +614,35 @@ TEST(PathPlannerSuhyeon, HighSpeedNormalLaneChangeUsesLongHorizonAndGentleCurvat
   }
   EXPECT_LT(minimum_y,-3);
 }
+
+TEST(PathPlannerSuhyeon, DynamicZoneStopsOnFirstUnconfirmedObservationWithoutLaneChange) {
+  auto map=road();pp::PathPlannerSuhyeonParameters p;
+  p.dynamic_zone_enabled=true;p.dynamic_zone_min_x_m=0;p.dynamic_zone_max_x_m=100;
+  p.dynamic_zone_min_y_m=-1;p.dynamic_zone_max_y_m=1;
+  pp::PathPlannerSuhyeon core(p,map);interfaces::CompetitionVehicleStatus status;
+  auto object=obstacle();object.objects.front().velocity_available=false;
+  const auto path=core.process(ego(),status,object,route(map));
+  ASSERT_TRUE(stopped(path));
+  for(const auto& point:path.points)EXPECT_NEAR(point.pose.pose.position.y,0,1e-9);
+}
+TEST(PathPlannerSuhyeon, DynamicZoneIgnoresFarAndOffPathObjects) {
+  auto map=road();pp::PathPlannerSuhyeonParameters p;
+  p.dynamic_zone_enabled=true;p.dynamic_zone_min_x_m=0;p.dynamic_zone_max_x_m=100;
+  p.dynamic_zone_min_y_m=-1;p.dynamic_zone_max_y_m=1;
+  pp::PathPlannerSuhyeon core(p,map);interfaces::CompetitionVehicleStatus status;
+  auto far=obstacle();far.objects.front().bbox_pose.position.x=90;far.objects.front().position.x=90;
+  EXPECT_FALSE(stopped(core.process(ego(),status,far,route(map))));
+  auto side=obstacle(2);side.objects.front().bbox_pose.position.y=8;side.objects.front().position.y=8;
+  EXPECT_FALSE(stopped(core.process(ego(2),status,side,route(map))));
+}
+TEST(PathPlannerSuhyeon, DynamicZoneWaitsForTrackExpiryAndClearIntervalBeforeRelease) {
+  auto map=road();pp::PathPlannerSuhyeonParameters p;
+  p.dynamic_zone_enabled=true;p.dynamic_zone_min_x_m=0;p.dynamic_zone_max_x_m=100;
+  p.dynamic_zone_min_y_m=-1;p.dynamic_zone_max_y_m=1;
+  pp::PathPlannerSuhyeon core(p,map);interfaces::CompetitionVehicleStatus status;
+  ASSERT_TRUE(stopped(core.process(ego(1),status,obstacle(1),route(map))));
+  interfaces::Objects clear;clear.header.stamp.fromSec(1.5);
+  EXPECT_TRUE(stopped(core.process(ego(1.5),status,clear,route(map))));
+  clear.header.stamp.fromSec(2.1);
+  EXPECT_FALSE(stopped(core.process(ego(2.1),status,clear,route(map))));
+}

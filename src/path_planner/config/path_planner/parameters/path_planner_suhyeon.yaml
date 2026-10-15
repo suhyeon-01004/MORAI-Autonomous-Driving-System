@@ -1,3 +1,14 @@
+# Experimental map-coordinate envelope around the depicted dynamic-obstacle area.
+# These are local test bounds, not organizer-published mission boundaries.
+dynamic_zone_enabled: true
+dynamic_zone_min_x_m: -75.0
+dynamic_zone_max_x_m: -40.0
+dynamic_zone_min_y_m: -100.0
+dynamic_zone_max_y_m: 85.0
+dynamic_zone_minimum_detection_m: 20.0
+dynamic_zone_reaction_sec: 0.3
+dynamic_zone_braking_mps2: 6.0
+dynamic_zone_clear_sec: 0.5
 # Temporary centerline experiment. Set false and restart to restore the previous geometry.
 use_boundary_midpoint_centerline: false
 centerline_step_m: 0.25

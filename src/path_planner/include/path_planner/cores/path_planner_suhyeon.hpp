@@ -19,6 +19,16 @@
 
 namespace path_planner {
 struct PathPlannerSuhyeonParameters {
+  bool dynamic_zone_enabled = false;
+  double dynamic_zone_min_x_m = -75;
+  double dynamic_zone_max_x_m = -40;
+  double dynamic_zone_min_y_m = -100;
+  double dynamic_zone_max_y_m = 85;
+  double dynamic_zone_minimum_detection_m = 20;
+  double dynamic_zone_reaction_sec = 0.3;
+  double dynamic_zone_braking_mps2 = 6;
+  double dynamic_zone_clear_sec = 0.5;
+
   bool use_boundary_midpoint_centerline = false;
   double centerline_step_m = 0.25;
   double local_path_length_m = 50;
@@ -100,6 +110,31 @@ class PathPlannerSuhyeon {
       }
     }
     if (lane_change_.points.empty()) current = reference(ego,route);
+    const auto& zone_position = ego.pose.pose.position;
+    const bool dynamic_zone = parameters_.dynamic_zone_enabled &&
+        zone_position.x >= parameters_.dynamic_zone_min_x_m && zone_position.x <= parameters_.dynamic_zone_max_x_m &&
+        zone_position.y >= parameters_.dynamic_zone_min_y_m && zone_position.y <= parameters_.dynamic_zone_max_y_m;
+    if (dynamic_zone) {
+      const double speed = std::abs(competition.velocity_x_mps);
+      const double detection = std::max(parameters_.dynamic_zone_minimum_detection_m,
+          speed*parameters_.dynamic_zone_reaction_sec + speed*speed/(2*parameters_.dynamic_zone_braking_mps2) +
+          parameters_.vehicle_front_m + parameters_.stop_buffer_m);
+      bool blocked_now = false;
+      for (const auto& entry : tracks_)
+        if (firstCollision(current, entry.second) <= detection) {blocked_now=true;break;}
+      const double now = ego.header.stamp.toSec();
+      if (blocked_now) dynamic_zone_last_blocked_sec_ = now;
+      if (blocked_now || now-dynamic_zone_last_blocked_sec_ < parameters_.dynamic_zone_clear_sec) {
+        for (auto& point : current.points) {point.velocity=0;point.acceleration=0;}
+        report("dynamic_zone_emergency_stop");
+        return current;
+      }
+      // This zone waits for obstacles; it never initiates a static avoidance maneuver.
+      report("dynamic_zone_clear");
+      return current;
+    }
+    dynamic_zone_last_blocked_sec_ = -std::numeric_limits<double>::infinity();
+
     if (current.points.size()<2) {
       auto end=current.points.front();
       const double yaw=headingOf(ego.pose.pose);
@@ -158,6 +193,7 @@ class PathPlannerSuhyeon {
   }
 
  private:
+  double dynamic_zone_last_blocked_sec_ = -std::numeric_limits<double>::infinity();
   static double headingOf(const geometry_msgs::Pose& p) {
     return std::atan2(2*(p.orientation.w*p.orientation.z+p.orientation.x*p.orientation.y),
                       1-2*(p.orientation.y*p.orientation.y+p.orientation.z*p.orientation.z));

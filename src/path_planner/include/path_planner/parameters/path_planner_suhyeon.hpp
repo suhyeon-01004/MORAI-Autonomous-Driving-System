@@ -6,6 +6,24 @@
 namespace path_planner {
 inline PathPlannerSuhyeonParameters loadPathPlannerSuhyeonParameters(const node_pipeline::ParamReader& params) {
   PathPlannerSuhyeonParameters value;
+  if (params.has("dynamic_zone_enabled")) value.dynamic_zone_enabled=params.flag("dynamic_zone_enabled");
+  if (params.has("dynamic_zone_min_x_m")) value.dynamic_zone_min_x_m=params.number("dynamic_zone_min_x_m");
+  if (params.has("dynamic_zone_max_x_m")) value.dynamic_zone_max_x_m=params.number("dynamic_zone_max_x_m");
+  if (params.has("dynamic_zone_min_y_m")) value.dynamic_zone_min_y_m=params.number("dynamic_zone_min_y_m");
+  if (params.has("dynamic_zone_max_y_m")) value.dynamic_zone_max_y_m=params.number("dynamic_zone_max_y_m");
+  if (params.has("dynamic_zone_minimum_detection_m")) value.dynamic_zone_minimum_detection_m=params.number("dynamic_zone_minimum_detection_m");
+  if (params.has("dynamic_zone_reaction_sec")) value.dynamic_zone_reaction_sec=params.number("dynamic_zone_reaction_sec");
+  if (params.has("dynamic_zone_braking_mps2")) value.dynamic_zone_braking_mps2=params.number("dynamic_zone_braking_mps2");
+  if (params.has("dynamic_zone_clear_sec")) value.dynamic_zone_clear_sec=params.number("dynamic_zone_clear_sec");
+  for (double number : {value.dynamic_zone_min_x_m,value.dynamic_zone_max_x_m,
+      value.dynamic_zone_min_y_m,value.dynamic_zone_max_y_m,value.dynamic_zone_minimum_detection_m,
+      value.dynamic_zone_reaction_sec,value.dynamic_zone_braking_mps2,value.dynamic_zone_clear_sec})
+    if (!std::isfinite(number)) throw std::invalid_argument("nonfinite dynamic zone parameter");
+  if (value.dynamic_zone_min_x_m>=value.dynamic_zone_max_x_m || value.dynamic_zone_min_y_m>=value.dynamic_zone_max_y_m ||
+      value.dynamic_zone_minimum_detection_m<=0 || value.dynamic_zone_reaction_sec<0 ||
+      value.dynamic_zone_braking_mps2<=0 || value.dynamic_zone_clear_sec<0)
+    throw std::invalid_argument("invalid dynamic zone parameter");
+
   if (params.has("use_boundary_midpoint_centerline"))
     value.use_boundary_midpoint_centerline=params.flag("use_boundary_midpoint_centerline");
   if (params.has("centerline_step_m")) value.centerline_step_m=params.number("centerline_step_m");

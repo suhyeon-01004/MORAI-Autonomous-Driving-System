@@ -58,3 +58,31 @@ TEST(MoraiMpc, DifferentReferenceCorridorDoesNotInheritOldGeometry) {
   auto path=arc(6);for(auto& point:path.points)point.pose.pose.position.y+=10;
   EXPECT_EQ(history.update(path,origin(),4).points.size(),path.points.size());
 }
+
+TEST(MoraiMpc, FullBrakeForZeroTargetOnlyInsideEnabledDynamicZone) {
+  auto path=arc(0);for(auto& point:path.points)point.velocity=0;
+  path.header.stamp.fromSec(1);
+  auto ego=origin();ego.header.stamp=path.header.stamp;
+  ego.pose.pose.position.x=-60;ego.pose.pose.position.y=0;
+  control::autoware_ai_mpc::Parameters p;p.dynamic_zone_enabled=true;
+  control::MoraiMpc inside(p);interfaces::CompetitionVehicleStatus status;
+  const auto stop=inside.process(path,ego,status);
+  EXPECT_DOUBLE_EQ(stop.accel,0);EXPECT_DOUBLE_EQ(stop.brake,1);
+  control::MoraiMpc outside(p);ego.pose.pose.position.x=0;
+  EXPECT_LE(outside.process(path,ego,status).brake,0.6);
+  p.dynamic_zone_enabled=false;control::MoraiMpc disabled(p);ego.pose.pose.position.x=-60;
+  EXPECT_LE(disabled.process(path,ego,status).brake,0.6);
+}
+TEST(MoraiMpc, DynamicZoneApproachCapsTargetAtFortyWithoutChangingForwardGeometry) {
+  auto path=arc(0);for(auto& point:path.points)point.velocity=60.0/3.6;
+  path.header.stamp.fromSec(1);auto ego=origin();ego.header.stamp=path.header.stamp;
+  ego.pose.pose.position.x=-60;ego.pose.pose.position.y=-120;ego.twist.twist.linear.x=13;
+  interfaces::CompetitionVehicleStatus status;status.velocity_x_mps=13;
+  control::autoware_ai_mpc::Parameters p;p.dynamic_zone_enabled=true;
+  control::MoraiMpc capped(p);const auto actual=capped.process(path,ego,status);
+  p.dynamic_zone_enabled=false;control::MoraiMpc reference(p);
+  for(auto& point:path.points)point.velocity=40.0/3.6;
+  const auto expected=reference.process(path,ego,status);
+  EXPECT_NEAR(actual.accel,expected.accel,1e-8);EXPECT_NEAR(actual.brake,expected.brake,1e-8);
+  EXPECT_NEAR(actual.steering,expected.steering,1e-8);
+}

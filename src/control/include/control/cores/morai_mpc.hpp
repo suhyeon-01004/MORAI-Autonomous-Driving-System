@@ -143,6 +143,14 @@ struct SteeringPredictionParameters {
 };
 
 struct Parameters {
+  bool dynamic_zone_enabled = false;
+  double dynamic_zone_min_x_m = -75;
+  double dynamic_zone_max_x_m = -40;
+  double dynamic_zone_min_y_m = -100;
+  double dynamic_zone_max_y_m = 85;
+  double dynamic_zone_speed_mps = 40.0/3.6;
+  double dynamic_zone_approach_m = 30;
+
   LateralParameters lateral;
   LongitudinalMpcConfig longitudinal;
   SteeringPredictionParameters steering_prediction;
@@ -1156,7 +1164,18 @@ class MoraiMpc {
     double angle = std::max(-limit, std::min(limit, requested));
     angle = std::max(previous_steering_rad_ - step,
                      std::min(previous_steering_rad_ + step, angle));
-    const auto pedals = longitudinal_.update(nearest->velocity, status.velocity_x_mps, dt);
+    const auto& position = ego.pose.pose.position;
+    const bool dynamic_zone = parameters_.dynamic_zone_enabled &&
+        position.x >= parameters_.dynamic_zone_min_x_m && position.x <= parameters_.dynamic_zone_max_x_m &&
+        position.y >= parameters_.dynamic_zone_min_y_m && position.y <= parameters_.dynamic_zone_max_y_m;
+    const bool approach = parameters_.dynamic_zone_enabled &&
+        position.x >= parameters_.dynamic_zone_min_x_m && position.x <= parameters_.dynamic_zone_max_x_m &&
+        position.y >= parameters_.dynamic_zone_min_y_m-parameters_.dynamic_zone_approach_m &&
+        position.y <= parameters_.dynamic_zone_max_y_m;
+    const double target_speed = approach ? std::min(nearest->velocity, parameters_.dynamic_zone_speed_mps) : nearest->velocity;
+    const auto pedals = longitudinal_.update(target_speed, status.velocity_x_mps, dt);
+    const bool emergency = dynamic_zone && std::all_of(path.points.begin(), path.points.end(),
+        [](const interfaces::PathPoint& point) {return point.velocity == 0;});
 
     previous_steering_rad_ = angle;
     steering_.sent(time_sec, angle * parameters_.steering_prediction.gain);
@@ -1165,6 +1184,7 @@ class MoraiMpc {
     command.steering = angle / autoware_ai_mpc::kBridgeSteeringLimitRad;
     command.accel = pedals.accel;
     command.brake = pedals.brake;
+    if (emergency) {command.accel=0;command.brake=1;}
     return command;
   }
 
