@@ -12,6 +12,15 @@
 namespace velocity_planner {
 inline StopLineStateParameters loadStopLineStateParameters(const node_pipeline::ParamReader& params) {
   StopLineStateParameters result;
+  if (params.has("intersection_speed_mps")) result.intersection_speed_mps = params.number("intersection_speed_mps");
+  if (params.has("intersection_before_m")) result.intersection_before_m = params.number("intersection_before_m");
+  if (params.has("intersection_after_m")) result.intersection_after_m = params.number("intersection_after_m");
+  if (params.has("intersection_deceleration_mps2")) result.intersection_deceleration_mps2 = params.number("intersection_deceleration_mps2");
+  if (!std::isfinite(result.intersection_speed_mps) || result.intersection_speed_mps < 0 ||
+      !std::isfinite(result.intersection_before_m) || result.intersection_before_m < 0 ||
+      !std::isfinite(result.intersection_after_m) || result.intersection_after_m < 0 ||
+      !std::isfinite(result.intersection_deceleration_mps2) || result.intersection_deceleration_mps2 <= 0)
+    throw std::invalid_argument("invalid intersection speed/distance/deceleration parameters");
   if (params.has("stop_line_extension_m")) result.stop_line_extension_m = params.number("stop_line_extension_m");
   if (!std::isfinite(result.stop_line_extension_m) || result.stop_line_extension_m < 0 || result.stop_line_extension_m > 5)
     throw std::invalid_argument("stop_line_extension_m must be between 0 and 5 m");

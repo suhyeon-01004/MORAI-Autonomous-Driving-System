@@ -106,3 +106,17 @@ int main(int argc, char** argv) {
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+TEST(StopLineStateLoader, LoadsIntersectionApproachCoefficientsAndRejectsInvalidValues) {
+  const MapAsset asset("<osm>" + nodes + line + "</osm>");
+  const std::string base = "x_m: 5\ny_m: 100\nz_mps2: 3\nn_frames: 3\n";
+  const auto p = velocity_planner::loadStopLineStateParameters(asset.parameters(base +
+      "intersection_speed_mps: 11.11111111111111\nintersection_before_m: 25\nintersection_after_m: 40\nintersection_deceleration_mps2: 2.5\n"));
+  EXPECT_NEAR(40.0 / 3.6, p.intersection_speed_mps, 1e-9);
+  EXPECT_DOUBLE_EQ(25, p.intersection_before_m);
+  EXPECT_DOUBLE_EQ(40, p.intersection_after_m);
+  EXPECT_DOUBLE_EQ(2.5, p.intersection_deceleration_mps2);
+  for (const auto& value : {"intersection_speed_mps: -1\n", "intersection_speed_mps: .nan\n",
+       "intersection_before_m: -1\n", "intersection_after_m: .inf\n", "intersection_deceleration_mps2: 0\n"})
+    EXPECT_THROW(velocity_planner::loadStopLineStateParameters(asset.parameters(base + value)), std::invalid_argument);
+}

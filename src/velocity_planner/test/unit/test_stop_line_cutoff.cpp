@@ -374,3 +374,66 @@ TEST(StopLineCutoff, ExtensionDoesNotCaptureAnUnrelatedDistantLane) {
   EXPECT_EQ(path,core.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{}).first);
   EXPECT_FALSE(state.stopping);
 }
+
+TEST(StopLineCutoff, IntersectionApproachReachesFortyBeforeLineForBothDirections) {
+  for (const bool turn_left : {false, true}) {
+    auto p = makeParameters();
+    p.intersection_speed_mps = 40.0 / 3.6;
+    p.stop_lines = {{1, {{{55, -2}}, {{55, 2}}}}};
+    velocity_planner::StopLineState state(p);
+    velocity_planner::StopLineCutoffStraight straight(state);
+    velocity_planner::StopLineCutoffLeft left(state);
+    double previous = 60.0 / 3.6;
+    for (const double origin : {0., 10., 20., 30., 40., 56., 94., 96.}) {
+      auto path = makePath(55);
+      for (auto& point : path.points) {
+        point.pose.pose.position.x += origin;
+        point.velocity = 60.0 / 3.6;
+      }
+      const auto light = makeLight(turn_left ? interfaces::TrafficLight::LEFT : interfaces::TrafficLight::GREEN, origin + 1);
+      const auto result = turn_left ? left.process(path, light, makeStatus(), {}) : straight.process(path, light, makeStatus(), {});
+      const double target = result.first.points.front().velocity;
+      EXPECT_FALSE(state.stopping);
+      EXPECT_EQ(path.header, result.first.header);
+      EXPECT_EQ(path.points.front().pose, result.first.points.front().pose);
+      if (origin <= 40) EXPECT_LE(target, previous);
+      if (origin >= 30 && origin <= 94) EXPECT_NEAR(target, 40.0 / 3.6, 1e-9);
+      if (origin == 20) EXPECT_NEAR(target * target, std::pow(40.0 / 3.6, 2) + 2 * 2.5 * 10, 1e-9);
+      if (origin == 96) EXPECT_DOUBLE_EQ(target, 60.0 / 3.6);
+      previous = target;
+    }
+  }
+}
+
+TEST(StopLineCutoff, IntersectionLimitPreservesLowerObstacleSpeedAndRedStop) {
+  for (const bool turn_left : {false, true}) {
+    auto p = makeParameters(); p.intersection_speed_mps = 40.0 / 3.6;
+    velocity_planner::StopLineState state(p);
+    velocity_planner::StopLineCutoffStraight straight(state); velocity_planner::StopLineCutoffLeft left(state);
+    auto path = makePath();
+    for (auto& point : path.points) point.velocity = 60.0 / 3.6;
+    path.points[0].velocity = 0; path.points[0].acceleration = -.2;
+    path.points[1].velocity = 6;
+    auto go = makeLight(turn_left ? interfaces::TrafficLight::LEFT : interfaces::TrafficLight::GREEN, 1);
+    auto result = turn_left ? left.process(path, go, makeStatus(), {}) : straight.process(path, go, makeStatus(), {});
+    EXPECT_DOUBLE_EQ(0, result.first.points[0].velocity);
+    EXPECT_DOUBLE_EQ(-.2, result.first.points[0].acceleration);
+    EXPECT_DOUBLE_EQ(6, result.first.points[1].velocity);
+    auto red = makeLight(interfaces::TrafficLight::RED, 2);
+    result = turn_left ? left.process(path, red, makeStatus(), {}) : straight.process(path, red, makeStatus(), {});
+    EXPECT_TRUE(state.stopping);
+    EXPECT_DOUBLE_EQ(0, result.first.points.back().velocity);
+    EXPECT_DOUBLE_EQ(0, result.first.points[0].velocity);
+  }
+}
+
+TEST(StopLineCutoff, UnknownSignalAlsoSlowsOnlyForAContactingStopLine) {
+  auto p = makeParameters(); p.intersection_speed_mps = 40.0 / 3.6;
+  velocity_planner::StopLineState state(p); velocity_planner::StopLineCutoffStraight core(state);
+  auto path = makePath();
+  for (auto& point : path.points) {point.velocity = 60.0 / 3.6; point.pose.pose.position.y = 10;}
+  EXPECT_EQ(path, core.process(path, makeLight(interfaces::TrafficLight::UNKNOWN, 1), makeStatus(), {}).first);
+  for (auto& point : path.points) point.pose.pose.position.y = 0;
+  EXPECT_NEAR(40.0 / 3.6, core.process(path, makeLight(interfaces::TrafficLight::UNKNOWN, 2), makeStatus(), {}).first.points.front().velocity, 1e-9);
+  EXPECT_FALSE(state.stopping);
+}

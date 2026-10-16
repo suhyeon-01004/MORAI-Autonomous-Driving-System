@@ -1,4 +1,9 @@
 stop_line_extension_m: 4.0
+# Signal intersections: reach 40 km/h 25 m before the line; retain for 40 m after.
+intersection_speed_mps: 11.11111111111111
+intersection_before_m: 25.0
+intersection_after_m: 40.0
+intersection_deceleration_mps2: 2.5
 x_m: 5.0
 y_m: 100.0
 z_mps2: 3.0

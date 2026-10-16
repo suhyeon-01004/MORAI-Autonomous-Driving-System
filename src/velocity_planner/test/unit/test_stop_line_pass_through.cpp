@@ -67,3 +67,25 @@ TEST(StopLinePassThrough, ReleasesTheSharedStopAtTimeoutAfterTheSectionChanges) 
   EXPECT_EQ(path, straight.process(path, red, competition, {}).first);
   EXPECT_FALSE(state.stopping);
 }
+
+TEST(StopLinePassThrough, KeepsFortyAfterIntersectionAcrossSectionChangeThenReleases) {
+  velocity_planner::StopLineStateParameters p;
+  p.intersection_speed_mps = 40.0 / 3.6;
+  p.stop_lines = {{1, {{{25, -1}}, {{25, 1}}}}};
+  velocity_planner::StopLineState state(p);
+  velocity_planner::StopLineCutoffStraight straight(state);
+  velocity_planner::StopLinePassThrough pass(state);
+  interfaces::Path path; path.points.resize(2);
+  path.points.back().pose.pose.position.x = 55;
+  for (auto& point : path.points) point.velocity = 60.0 / 3.6;
+  interfaces::TrafficLight light; light.state = interfaces::TrafficLight::GREEN;
+  straight.process(path, light, {}, {});
+  for (double origin : {30., 50., 64., 66.}) {
+    auto current = path;
+    for (auto& point : current.points) point.pose.pose.position.x += origin;
+    current.points.back().velocity = 0;
+    const auto result = pass.process(current, {});
+    EXPECT_NEAR(origin < 65 ? 40.0 / 3.6 : 60.0 / 3.6, result.first.points.front().velocity, 1e-9);
+    EXPECT_DOUBLE_EQ(0, result.first.points.back().velocity);
+  }
+}

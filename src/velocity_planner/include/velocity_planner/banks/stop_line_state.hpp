@@ -16,6 +16,10 @@ struct StopLineStateParameters {
   double z_mps2 = 3.0;
   int n_frames = 3;
   double stop_timeout_sec = 100.0;
+  double intersection_speed_mps = 0.0;
+  double intersection_before_m = 25.0;
+  double intersection_after_m = 40.0;
+  double intersection_deceleration_mps2 = 2.5;
   std::vector<StopLine> stop_lines;
 };
 
@@ -29,5 +33,8 @@ struct StopLineState {
   std::uint64_t last_light_stamp_ns = 0;
   int green_frames = 0;
   bool accepts_circular_green = true;
+  double intersection_remaining_m = -1.0;
+  double intersection_previous_x_m = 0.0;
+  double intersection_previous_y_m = 0.0;
 };
 }  // namespace velocity_planner
