@@ -86,3 +86,25 @@ TEST(MoraiMpc, DynamicZoneApproachCapsTargetAtFortyWithoutChangingForwardGeometr
   EXPECT_NEAR(actual.accel,expected.accel,1e-8);EXPECT_NEAR(actual.brake,expected.brake,1e-8);
   EXPECT_NEAR(actual.steering,expected.steering,1e-8);
 }
+
+TEST(MoraiMpc, UnmatchableHeadingRetainsSteeringAndRecoversOnNextReference) {
+  ros::Time::init();
+  control::autoware_ai_mpc::LateralParameters parameters;
+  control::autoware_ai_mpc::SteeringPredictionParameters steering;
+  control::autoware_ai_mpc::AutowareLateral core(parameters, steering);
+  control::autoware_ai_mpc::autoware::Lane reversed, forward;
+  for (double s = 0; s <= 40; s += 0.25) {
+    control::autoware_ai_mpc::autoware::Waypoint point;
+    point.pose.pose.position.x = -s;
+    point.pose.pose.orientation.z = 1;
+    point.twist.twist.linear.x = 5;
+    reversed.waypoints.push_back(point);
+    point.pose.pose.position.x = s;
+    point.pose.pose.orientation.z = 0;
+    point.pose.pose.orientation.w = 1;
+    forward.waypoints.push_back(point);
+  }
+  EXPECT_DOUBLE_EQ(core.calculate(reversed, 5, 0.12, 0.12), 0.12);
+  EXPECT_DOUBLE_EQ(core.calculate(reversed, 5, -0.08, -0.08), -0.08);
+  EXPECT_TRUE(std::isfinite(core.calculate(forward, 5, 0, 0)));
+}

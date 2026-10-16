@@ -813,9 +813,13 @@ inline double AutowareLateral::calculate(const control::autoware_ai_mpc::autowar
 
   /* calculate nearest point on reference trajectory (used as initial state) */
   unsigned int nearest_index = 0;
-  double yaw_err, dist_err, nearest_traj_time;
+  double yaw_err = 0.0, dist_err = 0.0, nearest_traj_time = 0.0;
   geometry_msgs::Pose nearest_pose;
-  MPCUtils::calcNearestPoseInterp(ref_traj_, control_pose, nearest_pose, nearest_index, dist_err, yaw_err, nearest_traj_time);
+  if (!MPCUtils::calcNearestPoseInterp(ref_traj_, control_pose, nearest_pose,
+      nearest_index, dist_err, yaw_err, nearest_traj_time)) {
+    ROS_WARN_THROTTLE(1.0, "[control] MPC reference matching failed; retaining steering command");
+    return previous_steering_rad;
+  }
 
   /* set mpc initial time */
   const double mpc_start_time = nearest_traj_time;
@@ -890,7 +894,11 @@ inline double AutowareLateral::calculate(const control::autoware_ai_mpc::autowar
     mpc_time_v.push_back(mpc_curr_time + i * DT);
   }
   MPCTrajectory mpc_resampled_ref_traj;
-  MPCUtils::interp1dMPCTraj(ref_traj_.relative_time, ref_traj_, mpc_time_v, mpc_resampled_ref_traj);
+  if (!MPCUtils::interp1dMPCTraj(ref_traj_.relative_time, ref_traj_,
+      mpc_time_v, mpc_resampled_ref_traj)) {
+    ROS_WARN_THROTTLE(1.0, "[control] MPC horizon interpolation failed; retaining steering command");
+    return previous_steering_rad;
+  }
 
   /* predict dynamics for N times */
   for (int i = 0; i < N; ++i)
@@ -1020,7 +1028,11 @@ inline double AutowareLateral::calculate(const control::autoware_ai_mpc::autowar
   }
 
   Eigen::VectorXd Uex;
-  qpsolver_ptr_->solve(H, f.transpose(), A, lb, ub, lbA, ubA, Uex);
+  if (!qpsolver_ptr_->solve(H, f.transpose(), A, lb, ub, lbA, ubA, Uex) ||
+      Uex.size() != DIM_U * N || !Uex.allFinite()) {
+    ROS_WARN_THROTTLE(1.0, "[control] MPC optimization failed; retaining steering command");
+    return previous_steering_rad;
+  }
 
 
   /* saturation */
