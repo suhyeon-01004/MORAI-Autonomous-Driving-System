@@ -80,6 +80,8 @@ inline StopLineStateParameters loadStopLineStateParameters(const node_pipeline::
       continue;
     StopLineStateParameters::StopLine line;
     line.id = readId(way.attribute("id"));
+    // MORAI stop-line node order defines the approach normal (-dy, dx).
+    line.directional_extension = way.find_child_by_attribute("tag", "k", "mgeo:boundary_id");
     if (!line_ids.insert(line.id).second) throw std::invalid_argument("duplicate stop_line way id");
     for (const auto& reference : way.children("nd")) {
       const auto node = nodes.find(readId(reference.attribute("ref")));

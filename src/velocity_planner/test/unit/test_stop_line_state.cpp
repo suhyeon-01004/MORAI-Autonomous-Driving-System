@@ -131,3 +131,10 @@ TEST(StopLineStateLoader, StopProfileResponseAndToleranceAreValidated) {
      "stop_position_tolerance_m: -1\n","stop_position_tolerance_m: .nan\n"})
   EXPECT_THROW(velocity_planner::loadStopLineStateParameters(asset.parameters(base+value)),std::invalid_argument);
 }
+
+TEST(StopLineStateLoader, OnlyMoraiStopLinesDeclareDirectionalExtensions) {
+ const MapAsset generic("<osm>"+nodes+line+"</osm>");
+ EXPECT_FALSE(velocity_planner::loadStopLineStateParameters(generic.parameters()).stop_lines.front().directional_extension);
+ const MapAsset morai("<osm>"+nodes+"<way id='9'><nd ref='1'/><nd ref='2'/><tag k='type' v='stop_line'/><tag k='mgeo:boundary_id' v='B2256W000556'/></way></osm>");
+ EXPECT_TRUE(velocity_planner::loadStopLineStateParameters(morai.parameters()).stop_lines.front().directional_extension);
+}

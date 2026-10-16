@@ -1,6 +1,7 @@
 #include <velocity_planner/cores/stop_line_cutoff_straight.hpp>
 #include <velocity_planner/cores/stop_line_cutoff_left.hpp>
 #include <velocity_planner/validators/stop_line_inputs.hpp>
+#include <velocity_planner/parameters/stop_line_state.hpp>
 #include <gtest/gtest.h>
 #include <cmath>
 #include <limits>
@@ -481,4 +482,64 @@ TEST(StopLineCutoff, EarlyRedVehicleResponseReachesTheStopLineOffsetBeforeRest) 
   EXPECT_TRUE(stopped);EXPECT_GT(x,49);EXPECT_LT(x,50.3);
   EXPECT_GT(55-x-3.845008,.8); // Front bumper remains ahead of the rear-axle reference and behind the line.
  }
+}
+
+TEST(StopLineCutoff, OpposingMoraiExtensionCannotLatchBeforeTheApproachStopLine) {
+ for(bool turn_left : {false,true}) {
+  auto p=makeParameters();p.y_m=100;p.stop_line_extension_m=4;
+  p.stop_lines={{1, {{{10,-1}},{{10,1}}},true}, {2, {{{30,5}},{{30,-5}}},true}};
+  velocity_planner::StopLineState state(p);
+  velocity_planner::StopLineCutoffStraight straight(state);velocity_planner::StopLineCutoffLeft left(state);
+  auto path=makePath(55);for(auto& point:path.points)point.pose.pose.position.y=3.5;
+  auto red=makeLight(interfaces::TrafficLight::RED,1);
+  const auto result=turn_left?left.process(path,red,makeStatus(),{}).first:straight.process(path,red,makeStatus(),{}).first;
+  EXPECT_EQ(2,state.stop_line_id);EXPECT_GT(result.points.front().velocity,0);
+  EXPECT_EQ(path.points.front().pose,result.points.front().pose);
+  // Move beyond only the opposing line; the intended line remains latched and approachable.
+  for(auto& point:path.points)point.pose.pose.position.x+=15;
+  const auto next=turn_left?left.process(path,red,makeStatus(),{}).first:straight.process(path,red,makeStatus(),{}).first;
+  EXPECT_EQ(2,state.stop_line_id);EXPECT_GT(next.points.front().velocity,0);EXPECT_DOUBLE_EQ(next.points.back().velocity,0);
+ }
+}
+
+TEST(StopLineCutoff, SameDirectionMoraiExtensionStillStopsAnAdjacentAvoidancePath) {
+ auto p=makeParameters();p.y_m=100;p.stop_line_extension_m=4;
+ p.stop_lines={{1, {{{25,1}},{{25,-1}}},true}};
+ velocity_planner::StopLineState state(p);velocity_planner::StopLineCutoffStraight core(state);
+ auto path=makePath();for(auto& point:path.points)point.pose.pose.position.y=3.5;
+ const auto result=core.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{}).first;
+ EXPECT_EQ(1,state.stop_line_id);EXPECT_GT(result.points.front().velocity,0);EXPECT_DOUBLE_EQ(result.points.back().velocity,0);
+}
+
+TEST(StopLineCutoff, PhysicalMoraiStopLineIsKeptRegardlessOfItsNodeOrder) {
+ auto p=makeParameters();p.y_m=100;p.stop_line_extension_m=4;
+ p.stop_lines={{1, {{{25,-1}},{{25,1}}},true}};
+ velocity_planner::StopLineState state(p);velocity_planner::StopLineCutoffStraight core(state);
+ const auto result=core.process(makePath(),makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{}).first;
+ EXPECT_EQ(1,state.stop_line_id);EXPECT_GT(result.points.front().velocity,0);EXPECT_DOUBLE_EQ(result.points.back().velocity,0);
+}
+
+TEST(StopLineCutoff, RecordedFirstIntersectionApproachKeepsTheForwardStopLine) {
+ const std::string root=NP_PACKAGE_DIR;
+ auto p=velocity_planner::loadStopLineStateParameters(node_pipeline::ParamReader::fromFile(
+     root+"/config/velocity_planner/parameters/stop_line_state.yaml",root));
+ velocity_planner::StopLineState state(p);velocity_planner::StopLineCutoffStraight core(state);
+ // Position and initial path tangent from the recorded stationary first-signal scene.
+ const double x=-99.67079804911948,y=-266.0334835147222;
+ const double dx=-98.63366436370984-x,dy=-264.1513579328873-y,n=std::hypot(dx,dy);
+ auto reference=[&](double start) {
+  interfaces::Path path;path.header.stamp.fromSec(10);path.header.frame_id="map";
+  for(double s=start;s<=55;s+=.5) {
+   interfaces::PathPoint point;point.pose.header=path.header;point.pose.pose.orientation.w=1;
+   point.pose.pose.position.x=x+s*dx/n;point.pose.pose.position.y=y+s*dy/n;
+   point.velocity=40.0/3.6;path.points.push_back(point);
+  }
+  return path;
+ };
+ const auto red=makeLight(interfaces::TrafficLight::RED,1);
+ core.process(reference(-25),red,makeStatus(),{});
+ EXPECT_EQ(7294,state.stop_line_id);
+ const auto result=core.process(reference(0),red,makeStatus(),{}).first;
+ EXPECT_EQ(7294,state.stop_line_id);EXPECT_GT(result.points.front().velocity,2);
+ EXPECT_LT(result.points.front().velocity,6);EXPECT_DOUBLE_EQ(result.points.back().velocity,0);
 }

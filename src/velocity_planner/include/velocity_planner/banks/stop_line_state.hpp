@@ -9,6 +9,7 @@ struct StopLineStateParameters {
   struct StopLine {
     std::int64_t id;
     std::vector<std::array<double, 2>> points;
+    bool directional_extension = false;
   };
   double stop_line_extension_m = 0.0;
   double x_m = 5.0;

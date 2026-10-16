@@ -171,6 +171,10 @@ class StopLineCutoffLeft {
           if (j==1) {a[0]-=extension*dx/length;a[1]-=extension*dy/length;}
           if (j+1==line.points.size()) {b[0]+=extension*dx/length;b[1]+=extension*dy/length;}
           const double ratio = intersectionRatio({{from.x, from.y}}, {{to.x, to.y}}, a, b);
+          if (std::isfinite(ratio) && line.directional_extension &&
+              (to.x-from.x)*(-dy)+(to.y-from.y)*dx <= 0 &&
+              !std::isfinite(intersectionRatio({{from.x, from.y}}, {{to.x, to.y}}, line.points[j-1], line.points[j])))
+            continue;  // An opposing MORAI stop line may not extend into this approach lane.
           const double distance_m = station[i - 1] + ratio * (station[i] - station[i - 1]);
           if (std::isfinite(distance_m) && (distance_m < contact.station_m ||
               (distance_m == contact.station_m && line.id < contact.id)))
