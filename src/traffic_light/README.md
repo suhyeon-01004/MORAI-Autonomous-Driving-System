@@ -11,8 +11,8 @@ camera_7 영상으로 신호등을 인식하는 노드다.
 | 실행 | 10 Hz 주기, 최신 미처리 영상만 사용 |
 | Stage | `recognize`: `process(image)` → TrafficLight |
 
-현재 신호등 기능은 비활성화 상태다. 전 구간 `unknown.hpp`를 선택하고,
-velocity_planner의 cutoff도 전 구간 `stop_line_pass_through.hpp`를 선택한다.
+현재 전 구간 `yolo_traffic_light.hpp`로 CUDA YOLO 인식을 실행한다.
+velocity_planner는 3·4·5번 섹션에 직진 신호 정지, 7번 섹션에 좌회전 신호 정지를 적용한다.
 
 ## Camera7 전체 영상 분류
 
@@ -34,9 +34,11 @@ provenance의 99.93%는 학습 데이터 재평가 정확도이며 독립 검증
 
 ## Linux CUDA 대체 Core
 
-`yolo_traffic_light.hpp`는 등록된 CUDA YOLO 대체 Core다.
+`yolo_traffic_light.hpp`는 현재 선택된 CUDA YOLO Core다.
 Core는 로컬 ONNX Runtime의 CUDA Execution Provider로
 `models/traffic_light_yolo11m.onnx`를 추론한다. 별도 macOS 추론 서버는 사용하지 않는다.
+모델은 `suhyeon-01004/Suhyeon-MORAI-Autonomous-Driving-System`의
+`feature/traffic-light-far-distance-finetune` 커밋 `78e8f698b6d506e30ba227509f9bbddf46655613`에서 가져왔다.
 `launch.sh`가 `ONNXRUNTIME_ROOT`(기본 `/opt/onnxruntime-gpu/1.19.2`)의
 `lib`와 `cuda/lib`를 라이브러리 검색 경로에 추가한다.
 CUDA provider 생성에 실패하면 초기화 실패로 보고하며 Core가 임의로 UNKNOWN을 대체 발행하지 않는다.
@@ -58,7 +60,8 @@ Mac 서버 통신 실패는 로그와 UNKNOWN으로 보고하며 CPU 추론으�
 ## 제어와 표시
 
 `velocity_planner`는 `/traffic_light`를 받아 기존 구간별 정지선 규칙을 적용한다.
-현재 cutoff 선택은 전 구간 pass-through이며 새 신호등 정지를 시작하지 않는다.
+cutoff는 3·4·5번 섹션에서 `stop_line_cutoff_straight.hpp`, 7번에서
+`stop_line_cutoff_left.hpp`를 사용하며 나머지는 `stop_line_pass_through.hpp`다.
 UNKNOWN·OFF의 정지 동작은 velocity_planner 계약을 따른다.
 `visualizer`의 `traffic_light_visualizer_node`는 신호 상태를 Marker로 바꾸며
 RViz `visualizer/TrafficSignalOverlay`가 우측 상단에 색상과 상태 문자열을 표시한다.
