@@ -12,6 +12,9 @@
 namespace velocity_planner {
 inline StopLineStateParameters loadStopLineStateParameters(const node_pipeline::ParamReader& params) {
   StopLineStateParameters result;
+  if (params.has("stop_line_extension_m")) result.stop_line_extension_m = params.number("stop_line_extension_m");
+  if (!std::isfinite(result.stop_line_extension_m) || result.stop_line_extension_m < 0 || result.stop_line_extension_m > 5)
+    throw std::invalid_argument("stop_line_extension_m must be between 0 and 5 m");
   result.x_m = params.number("x_m");
   result.y_m = params.number("y_m");
   result.z_mps2 = params.number("z_mps2");

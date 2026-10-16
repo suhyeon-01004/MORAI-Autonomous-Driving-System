@@ -168,12 +168,12 @@ TEST(StopLineCutoff, CollinearContactAndLostStopLineDoNotReleaseStop) {
   EXPECT_TRUE(state.stopping);
   for (auto& point : path.points) point.pose.pose.position.y = 2;
   const auto output = core.process(path, makeLight(interfaces::TrafficLight::OFF, 2), makeStatus(), {});
-  EXPECT_EQ(path, output.first);
+  for (const auto& point : output.first.points) EXPECT_DOUBLE_EQ(0, point.velocity);
   EXPECT_TRUE(state.stopping);
   EXPECT_EQ(1, state.stop_line_id);
 }
 
-TEST(StopLineCutoff, LostStopLinePreservesLeftInputAndTf) {
+TEST(StopLineCutoff, LostStopLineKeepsLeftStopAndPreservesTf) {
   velocity_planner::StopLineState state(makeParameters());
   velocity_planner::StopLineCutoffLeft core(state);
   auto path = makePath();
@@ -185,7 +185,11 @@ TEST(StopLineCutoff, LostStopLinePreservesLeftInputAndTf) {
   path.points[2].velocity = 12;
   path.points[2].acceleration = 1.25;
   const auto output = core.process(path, makeLight(interfaces::TrafficLight::OFF, 2), makeStatus(), tf);
-  EXPECT_EQ(path, output.first);
+  ASSERT_EQ(path.points.size(), output.first.points.size());
+  for (std::size_t i=0;i<path.points.size();++i) {
+    EXPECT_EQ(path.points[i].pose,output.first.points[i].pose);
+    EXPECT_DOUBLE_EQ(output.first.points[i].velocity,0);
+  }
   EXPECT_EQ(tf, output.second);
   EXPECT_TRUE(state.stopping);
   EXPECT_EQ(1, state.stop_line_id);
@@ -336,4 +340,37 @@ TEST(StopLineInputs, DeclaresPathContentPrerequisites) {
   issues.clear();
   validator(invalid, limits, issues);
   EXPECT_EQ(node_pipeline::Kind::FrameMismatch, issues.front());
+}
+
+TEST(StopLineCutoff, AdjacentAvoidanceLaneStillDetectsTheApproachStopLine) {
+  for (const bool turn_left : {false,true}) {
+    auto p=makeParameters();p.stop_line_extension_m=4;p.y_m=100;
+    velocity_planner::StopLineState state(p);
+    velocity_planner::StopLineCutoffStraight straight(state);velocity_planner::StopLineCutoffLeft left(state);
+    auto path=makePath();for(auto& point:path.points)point.pose.pose.position.y=3.5;
+    const auto output=turn_left?left.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{}):
+        straight.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{});
+    EXPECT_TRUE(state.stopping);
+    for(const auto& point:output.first.points)EXPECT_DOUBLE_EQ(point.velocity,0);
+    EXPECT_EQ(path.points.front().pose,output.first.points.front().pose);
+  }
+}
+TEST(StopLineCutoff, SignalProfileNeverRaisesAnExistingObstacleSpeedOrZero) {
+  for(const bool turn_left:{false,true}) {
+    velocity_planner::StopLineState state(makeParameters());
+    velocity_planner::StopLineCutoffStraight straight(state);velocity_planner::StopLineCutoffLeft left(state);
+    auto path=makePath();path.points[3].velocity=0;path.points[3].acceleration=-.2;
+    const auto output=turn_left?left.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{}):
+        straight.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{});
+    for(std::size_t i=0;i<path.points.size();++i) EXPECT_LE(output.first.points[i].velocity,path.points[i].velocity);
+    EXPECT_DOUBLE_EQ(output.first.points[3].velocity,0);
+    EXPECT_DOUBLE_EQ(output.first.points[3].acceleration,-.2);
+  }
+}
+TEST(StopLineCutoff, ExtensionDoesNotCaptureAnUnrelatedDistantLane) {
+  auto p=makeParameters();p.stop_line_extension_m=4;
+  velocity_planner::StopLineState state(p);velocity_planner::StopLineCutoffStraight core(state);
+  auto path=makePath();for(auto& point:path.points)point.pose.pose.position.y=7;
+  EXPECT_EQ(path,core.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{}).first);
+  EXPECT_FALSE(state.stopping);
 }

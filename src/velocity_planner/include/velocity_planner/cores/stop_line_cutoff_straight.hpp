@@ -64,7 +64,11 @@ class StopLineCutoffStraight {
       state_.stop_line_id = contact.id;
       state_.green_frames = 0;
     }
-    if (!state_.stopping || contact.id == 0) return {std::move(output), tf};
+    if (!state_.stopping) return {std::move(output), tf};
+    if (contact.id == 0) {
+      for (auto& point : output.points) {point.velocity=0;point.acceleration=0;}
+      return {std::move(output),tf};
+    }
 
     if (stop_station_m < parameters.y_m) {
       for (auto& point : output.points) {
@@ -87,8 +91,12 @@ class StopLineCutoffStraight {
         point.velocity = 0;
         point.acceleration = 0;
       } else if (station[i] >= start_station_m) {
-        point.velocity = start_velocity_mps * (stop_station_m - station[i]) / parameters.y_m;
-        point.acceleration = -start_velocity_mps * point.velocity / parameters.y_m;
+        const double limit = start_velocity_mps * (stop_station_m - station[i]) / parameters.y_m;
+        if (limit < point.velocity) {
+          point.velocity = limit;
+          point.acceleration = std::min(point.acceleration,
+              -start_velocity_mps * point.velocity / parameters.y_m);
+        }
       }
     }
     return {std::move(output), tf};
@@ -141,8 +149,13 @@ class StopLineCutoffStraight {
       for (const auto& line : state_.parameters.stop_lines) {
         if (state_.stopping && line.id != state_.stop_line_id) continue;
         for (std::size_t j = 1; j < line.points.size(); ++j) {
-          const double ratio = intersectionRatio({{from.x, from.y}}, {{to.x, to.y}},
-                                                 line.points[j - 1], line.points[j]);
+          auto a=line.points[j-1], b=line.points[j];
+          const double dx=b[0]-a[0],dy=b[1]-a[1],length=std::hypot(dx,dy);
+          if (length < 1e-9) continue;
+          const double extension=state_.parameters.stop_line_extension_m;
+          if (j==1) {a[0]-=extension*dx/length;a[1]-=extension*dy/length;}
+          if (j+1==line.points.size()) {b[0]+=extension*dx/length;b[1]+=extension*dy/length;}
+          const double ratio = intersectionRatio({{from.x, from.y}}, {{to.x, to.y}}, a, b);
           const double distance_m = station[i - 1] + ratio * (station[i] - station[i - 1]);
           if (std::isfinite(distance_m) && (distance_m < contact.station_m ||
               (distance_m == contact.station_m && line.id < contact.id)))

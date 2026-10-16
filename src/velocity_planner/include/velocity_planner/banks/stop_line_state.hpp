@@ -10,6 +10,7 @@ struct StopLineStateParameters {
     std::int64_t id;
     std::vector<std::array<double, 2>> points;
   };
+  double stop_line_extension_m = 0.0;
   double x_m = 5.0;
   double y_m = 100.0;
   double z_mps2 = 3.0;
