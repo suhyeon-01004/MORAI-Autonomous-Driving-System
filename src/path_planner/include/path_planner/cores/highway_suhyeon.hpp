@@ -55,7 +55,7 @@ class HighwaySuhyeon {
         ROS_INFO("[highway_suhyeon] lane change completed count=%u",completed_changes_);
       } else {follow(path,objects,speed,now);for(auto& point:path.points)point.velocity=std::min(point.velocity,maneuver_speed_mps_);publishStatus(ego,"CHANGING");return path;}
     }
-    reference_lane_change_=false;const auto desired=missionRoute(ego,route);path=reference(ego,desired);
+    reference_lane_change_=false;change_window_exhausted_=false;const auto desired=missionRoute(ego,route);path=reference(ego,desired);
     if(path.points.size()==1) {
       auto end=path.points.front();const double yaw=headingOf(ego.pose.pose);
       end.pose.pose.position.x+=parameters_.sample_step_m*std::cos(yaw);
@@ -63,12 +63,18 @@ class HighwaySuhyeon {
       for(auto& point:path.points){point.velocity=0;point.acceleration=0;}
       publishStatus(ego,"LANE_END");return path;
     }
+    if(change_window_exhausted_) {
+      for(auto& point:path.points){point.velocity=0;point.acceleration=0;}
+      gap_since_=-1;publishStatus(ego,"MERGE_WAIT");return path;
+    }
     if(reference_lane_change_) {
-      if(gapClear(ego,objects,speed,now)) {
+      const bool speed_ready=speed<=reference_change_speed_mps_+.5;
+      if(!speed_ready) {gap_reason_="slowing for merge";blocking_id_=0;}
+      if(speed_ready && gapClear(ego,objects,speed,now)) {
         if(gap_since_<0)gap_since_=now;
         if(now-gap_since_>=parameters_.gap_confirmation_sec) {
           maneuver_=path;handover_m_=reference_handover_m_;
-          maneuver_speed_mps_=active_limit_mps_;
+          maneuver_speed_mps_=std::min(active_limit_mps_,reference_change_speed_mps_);
           ROS_INFO("[highway_suhyeon] lane change committed target=%lld",static_cast<long long>(target_lane_id_));
           follow(path,objects,speed,now);for(auto& point:path.points)point.velocity=std::min(point.velocity,maneuver_speed_mps_);publishStatus(ego,"CHANGING");return path;
         }
@@ -76,7 +82,8 @@ class HighwaySuhyeon {
       path=waiting_path_;follow(path,objects,speed,now);
       const auto stations=distances(path);
       for(std::size_t i=0;i<path.points.size();++i)path.points[i].velocity=std::min(path.points[i].velocity,
-          std::sqrt(2*parameters_.stopping_deceleration_mps2*std::max(0.0,stations.back()-stations[i]-parameters_.stop_buffer_m)));
+          std::sqrt(2*parameters_.stopping_deceleration_mps2*std::max(0.0,waiting_stop_station_m_-stations[i]-parameters_.stop_buffer_m)));
+      for(auto& point:path.points)point.velocity=std::min(point.velocity,reference_change_speed_mps_);
       publishStatus(ego,"GAP_WAIT");return path;
     }
     gap_since_=-1;follow(path,objects,speed,now);publishStatus(ego,"KEEP_LANE");return path;
@@ -356,6 +363,26 @@ class HighwaySuhyeon {
     }
     return line;
   }
+  double changeWindow(const lanelet::routing::LaneletPath& route,std::size_t index,
+                      const lanelet::BasicPoint2d& origin) {
+    auto source=route[index];
+    auto line=referenceCenterline(source);
+    const auto start=project(line,origin);
+    double remaining=(line[start.segment+1]-start.point).head<2>().norm();
+    for(std::size_t j=start.segment+2;j<line.size();++j)remaining+=(line[j]-line[j-1]).head<2>().norm();
+    // Extend a change only over successors that still permit the same adjacent move.
+    for(std::size_t i=index+2;i<route.size() && connected(route[i-1],route[i]);++i) {
+      lanelet::Optional<lanelet::ConstLanelet> next;
+      const auto left=graph_->left(route[i]),right=graph_->right(route[i]);
+      if(left && connected(source,*left) && adjacent(*left,route[i]))next=*left;
+      else if(right && connected(source,*right) && adjacent(*right,route[i]))next=*right;
+      if(!next)break;
+      line=referenceCenterline(*next);
+      for(std::size_t j=1;j<line.size();++j)remaining+=(line[j]-line[j-1]).head<2>().norm();
+      source=*next;
+    }
+    return remaining;
+  }
   Message reference(const nav_msgs::Odometry& ego,const Route& global_path) {
     const auto& route=*global_path;
     reference_spans_.clear();
@@ -387,12 +414,19 @@ class HighwaySuhyeon {
         Message target;appendPoint(target,target_projection.point);double target_length=0;
         appendLine(target,target_line,target_projection.segment+1,target_length);
         const double offset=std::sqrt(target_projection.squared_distance);
-        const double transition=std::max({parameters_.transition_length_m,
-            std::sqrt(6*offset/parameters_.maximum_curvature_per_m),
-            planning_speed_mps_*std::sqrt(6*offset/parameters_.maximum_lateral_acceleration_mps2)});
+        const double available=std::min({source_length,target_length,changeWindow(route,i,begin.point.head<2>())});
+        const double minimum_transition=std::sqrt(6*offset/parameters_.maximum_curvature_per_m);
+        const double duration=std::sqrt(6*offset/parameters_.maximum_lateral_acceleration_mps2);
+        const double usable=std::max(0.0,available-parameters_.stop_buffer_m);
+        // Slow down to retain a feasible merge instead of discarding it at the cruise design speed.
+        reference_change_speed_mps_=std::min(active_limit_mps_,usable/std::max(.1,duration));
+        const double transition=std::max({minimum_transition,
+            std::min(parameters_.transition_length_m,usable),reference_change_speed_mps_*duration});
+        waiting_stop_station_m_=length_m+std::max(0.0,available-minimum_transition);
         if(source.points.size()<2 || target.points.size()<2 ||
-            offset>parameters_.maximum_lane_offset_m || transition>source_length || transition>target_length) {
-          // An unavailable lane-change candidate must not erase the current lane.
+            offset>parameters_.maximum_lane_offset_m || transition>available) {
+          // Retain the requested merge rather than proceeding past its remaining legal window.
+          change_window_exhausted_=true;gap_reason_="insufficient merge length";
           appendLine(message,source_line,source_projection.segment+1,length_m);
           if(message.points.size()>1)headings(message);
           return message;
@@ -493,7 +527,8 @@ class HighwaySuhyeon {
   lanelet::traffic_rules::TrafficRulesPtr rules_;lanelet::routing::RoutingGraphUPtr graph_;
   std::map<std::pair<lanelet::Id,bool>,lanelet::BasicLineString3d> centerlines_;
   std::vector<LaneSpan> reference_spans_;Message maneuver_,waiting_path_,target_path_;
-  bool reference_lane_change_=false;double reference_handover_m_=0,handover_m_=0,transition_m_=0,change_begin_m_=0,gap_since_=-1;
+  bool change_window_exhausted_=false,reference_lane_change_=false;double reference_handover_m_=0,handover_m_=0,transition_m_=0,change_begin_m_=0,gap_since_=-1;
+  double reference_change_speed_mps_=0,waiting_stop_station_m_=0;
   std::size_t reference_end_index_=0;lanelet::Id target_lane_id_=0;unsigned completed_changes_=0;
   std::uint32_t blocking_id_=0;std::string gap_reason_="",mode_;
   node_pipeline::Visualizer<visualization_msgs::Marker> motion_visualizer_{"suhyeon_object_motion"};
