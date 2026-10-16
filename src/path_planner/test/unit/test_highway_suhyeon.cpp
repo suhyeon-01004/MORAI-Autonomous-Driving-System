@@ -312,3 +312,46 @@ TEST(HighwaySuhyeon, ShortEntryWindowCommandsLowerSpeedAndStillOffersTheEntryCha
    return point.pose.pose.position.x>65.5 && point.pose.pose.position.y>source.centerline3d().back().y();
  }));
 }
+
+TEST(HighwaySuhyeon, MatchingSpeedTargetRearCarCreatesASlowerMergeSlot) {
+ HighwayFixture f;pp::HighwaySuhyeon core(f.params,f.shared);
+ auto ego=f.ego(1);auto status=f.status();
+ const auto first=core.process(ego,status,f.objects(1,-20,10),f.route);
+ ego.header.stamp.fromSec(1.2);
+ const auto aligning=core.process(ego,status,f.objects(1.2,-20,10),f.route);
+ EXPECT_LT(aligning.points.front().velocity,first.points.front().velocity);
+ EXPECT_GT(aligning.points.front().velocity,0);
+ EXPECT_NEAR(maximumY(aligning),0,1e-6);
+ bool entered=false;double x=0,speed=10;
+ for(unsigned tick=1;tick<180;++tick) {
+  const double t=tick*.1;ego=f.ego(2+t,x);status.velocity_x_mps=speed;
+  const auto path=core.process(ego,status,f.objects(2+t,-20+10*t,10),f.route);
+  if(maximumY(path)>3){entered=true;break;}
+  const double next=std::max(0.,speed+.1*std::max(-3.,std::min(2.,(path.points.front().velocity-speed)/.4)));
+  x+=(speed+next)*.05;speed=next;
+ }
+ EXPECT_TRUE(entered);
+}
+
+TEST(HighwaySuhyeon, SmallInLaneTrackingOffsetDoesNotBlockTheNextRequiredChange) {
+ HighwayFixture f;auto target=(*f.route)[1];
+ lanelet::Lanelet third(f.id++,f.edge(8.75),f.shared.map->laneletLayer.get(target.id()).leftBound());
+ third.attributes()["subtype"]="road";third.attributes()["location"]="urban";third.attributes()["one_way"]="yes";f.shared.map->add(third);
+ pp::HighwaySuhyeon core(f.params,f.shared);
+ core.process(f.ego(1),f.status(),f.objects(1),f.route);
+ core.process(f.ego(1.5),f.status(),f.objects(1.5),f.route);
+ core.process(f.ego(2,80,3.8),f.status(),f.objects(2),f.route);
+ const auto next=core.process(f.ego(2.5,80,3.8),f.status(),f.objects(2.5),f.route);
+ EXPECT_GT(maximumY(next),6.5);
+}
+
+TEST(HighwaySuhyeon, IncompleteManeuverAtItsPathEndDoesNotCommandContinuedStraightDriving) {
+ HighwayFixture f;pp::HighwaySuhyeon core(f.params,f.shared);
+ core.process(f.ego(1),f.status(),f.objects(1),f.route);
+ const auto maneuver=core.process(f.ego(1.5),f.status(),f.objects(1.5),f.route);
+ ASSERT_GT(maximumY(maneuver),3);
+ const auto end=maneuver.points.back().pose.pose.position;
+ const auto result=core.process(f.ego(2,end.x+1,4.3),f.status(),f.objects(2),f.route);
+ ASSERT_GT(result.points.size(),1u);
+ for(const auto& point:result.points)EXPECT_DOUBLE_EQ(point.velocity,0);
+}

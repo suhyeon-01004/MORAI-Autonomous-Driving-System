@@ -48,12 +48,12 @@ class HighwaySuhyeon {
       const auto& closest=path.points.front().pose.pose;
       const double angle=headingOf(ego.pose.pose)-headingOf(closest);
       if(signedStation(maneuver_,position.x,position.y)>=handover_m_ &&
-          std::hypot(closest.position.x-position.x,closest.position.y-position.y)<parameters_.completion_lateral_m &&
+          std::hypot(closest.position.x-position.x,closest.position.y-position.y)<maneuver_completion_lateral_m_ &&
           std::abs(std::atan2(std::sin(angle),std::cos(angle)))<parameters_.completion_heading_rad) {
         maneuver_.points.clear();gap_since_=-1;++completed_changes_;active_limit_mps_=speedLimit(ego);
         planning_speed_mps_=std::max(speed,active_limit_mps_);
         ROS_INFO("[highway_suhyeon] lane change completed count=%u",completed_changes_);
-      } else {follow(path,objects,speed,now);for(auto& point:path.points)point.velocity=std::min(point.velocity,maneuver_speed_mps_);publishStatus(ego,"CHANGING");return path;}
+      } else {follow(path,objects,speed,now);for(auto& point:path.points)point.velocity=std::min(point.velocity,maneuver_speed_mps_);capManeuverEnd(path);publishStatus(ego,"CHANGING");return path;}
     }
     reference_lane_change_=false;change_window_exhausted_=false;const auto desired=missionRoute(ego,route);path=reference(ego,desired);
     if(path.points.size()==1) {
@@ -70,16 +70,19 @@ class HighwaySuhyeon {
     if(reference_lane_change_) {
       const bool speed_ready=speed<=reference_change_speed_mps_+.5;
       if(!speed_ready) {gap_reason_="slowing for merge";blocking_id_=0;}
-      if(speed_ready && gapClear(ego,objects,speed,now)) {
+      const bool gap_clear=speed_ready && gapClear(ego,objects,speed,now);
+      if(gap_clear) {
         if(gap_since_<0)gap_since_=now;
         if(now-gap_since_>=parameters_.gap_confirmation_sec) {
           maneuver_=path;handover_m_=reference_handover_m_;
+          maneuver_completion_lateral_m_=reference_completion_lateral_m_;
           maneuver_speed_mps_=std::min(active_limit_mps_,reference_change_speed_mps_);
           ROS_INFO("[highway_suhyeon] lane change committed target=%lld",static_cast<long long>(target_lane_id_));
-          follow(path,objects,speed,now);for(auto& point:path.points)point.velocity=std::min(point.velocity,maneuver_speed_mps_);publishStatus(ego,"CHANGING");return path;
+          follow(path,objects,speed,now);for(auto& point:path.points)point.velocity=std::min(point.velocity,maneuver_speed_mps_);capManeuverEnd(path);publishStatus(ego,"CHANGING");return path;
         }
       } else gap_since_=-1;
-      path=waiting_path_;follow(path,objects,speed,now);
+      const double alignment_speed=(!gap_clear && speed_ready)?mergeBehindSpeed(ego,objects,speed,now):reference_change_speed_mps_;
+      path=waiting_path_;follow(path,objects,speed,now,alignment_speed);
       const auto stations=distances(path);
       for(std::size_t i=0;i<path.points.size();++i)path.points[i].velocity=std::min(path.points[i].velocity,
           std::sqrt(2*parameters_.stopping_deceleration_mps2*std::max(0.0,waiting_stop_station_m_-stations[i]-parameters_.stop_buffer_m)));
@@ -156,7 +159,24 @@ class HighwaySuhyeon {
     }
     return true;
   }
-  void follow(Message& path,const interfaces::Objects& objects,double speed,double now) {
+  double mergeBehindSpeed(const nav_msgs::Odometry& ego,const interfaces::Objects& objects,double speed,double now) {
+    const auto origin=coordinate(target_path_,ego.pose.pose.position.x,ego.pose.pose.position.y);
+    const double horizon=std::max(1.0,transition_m_/std::max(5.0,std::min(speed,reference_change_speed_mps_)));
+    for(const auto& object:objects.objects) {
+      if(object.id!=blocking_id_)continue;
+      const auto q=coordinate(target_path_,object.bbox_pose.position.x,object.bbox_pose.position.y);
+      const double yaw=headingOf(object.bbox_pose)-q.yaw;
+      const double half=(std::abs(std::cos(yaw))*object.bbox_size.x+std::abs(std::sin(yaw))*object.bbox_size.y)/2;
+      const double other=object.velocity_available?std::max(0.0,object.velocity.x*std::cos(q.yaw)+object.velocity.y*std::sin(q.yaw)):0;
+      const double relative=q.station-origin.station+other*std::max(0.0,now-objects.header.stamp.toSec());
+      const double clearance=parameters_.vehicle_front_m+half+parameters_.front_gap_m+other*parameters_.following_time_sec;
+      // Shape longitudinal spacing while staying in our lane; commit still requires gapClear().
+      return std::min(reference_change_speed_mps_,std::max(0.0,other+(relative-clearance)/horizon));
+    }
+    return reference_change_speed_mps_;
+  }
+  void follow(Message& path,const interfaces::Objects& objects,double speed,double now,
+              double alignment_speed=std::numeric_limits<double>::infinity()) {
     for(auto& point:path.points){point.velocity=active_limit_mps_;point.acceleration=0;}
     const auto origin=coordinate(path,path.points.front().pose.pose.position.x,path.points.front().pose.pose.position.y);
     double target=active_limit_mps_,deceleration=parameters_.acc_deceleration_mps2;bool immediate_stop=false;
@@ -178,6 +198,9 @@ class HighwaySuhyeon {
       if(gap<=parameters_.stop_buffer_m ||
           (gap<=parameters_.following_gap_m && (!object.velocity_available || lead<.5)))immediate_stop=true;
     }
+    if(alignment_speed<target) {
+      target=alignment_speed;deceleration=std::max(deceleration,parameters_.stopping_deceleration_mps2);
+    }
     const double dt=last_follow_sec_<0?0:std::max(0.0,std::min(.2,now-last_follow_sec_));
     if(previous_target_mps_<0)previous_target_mps_=std::min(speed,active_limit_mps_);
     if(immediate_stop)target=0;
@@ -192,6 +215,11 @@ class HighwaySuhyeon {
     marker.pose=ego.pose.pose;marker.pose.position.z+=3;marker.scale.z=1;marker.color.r=marker.color.g=marker.color.a=1;
     marker.lifetime=ros::Duration(.5);marker.text=mode+" changes="+std::to_string(completed_changes_)+"\n"+gap_reason_+" id="+std::to_string(blocking_id_);
     status_visualizer_.publish(marker);
+    ROS_INFO_STREAM_THROTTLE(1.0,"[highway_suhyeon] progress mode="<<mode<<" changes="<<completed_changes_
+        <<" target="<<target_lane_id_<<" xy="<<ego.pose.pose.position.x<<","<<ego.pose.pose.position.y
+        <<" speed="<<ego.twist.twist.linear.x<<" target_speed="<<previous_target_mps_
+        <<" handover_remaining="<<(maneuver_.points.empty()?0:handover_m_-signedStation(maneuver_,ego.pose.pose.position.x,ego.pose.pose.position.y)));
+
     if(mode!=mode_){ROS_INFO_STREAM("[highway_suhyeon] "<<mode<<" "<<gap_reason_<<" object="<<blocking_id_);mode_=mode;}
   }
   void publishMotion(const interfaces::Objects& objects) {
@@ -242,6 +270,12 @@ class HighwaySuhyeon {
       s[i]=s[i-1]+std::hypot(b.x-a.x,b.y-a.y);
     }
     return s;
+  }
+  void capManeuverEnd(Message& path) const {
+    const auto station=distances(path);
+    for(std::size_t i=0;i<path.points.size();++i)
+      path.points[i].velocity=std::min(path.points[i].velocity,std::sqrt(2*parameters_.stopping_deceleration_mps2*
+          std::max(0.0,station.back()-station[i]-parameters_.vehicle_front_m-parameters_.stop_buffer_m)));
   }
   static Pose sample(const Message& path, const std::vector<double>& s, double station) {
     auto upper=std::upper_bound(s.begin(),s.end(),station);
@@ -433,6 +467,12 @@ class HighwaySuhyeon {
         }
         const auto source_s=distances(source),target_s=distances(target);
         target_lane_id_=route[i+1].id();target_path_=target;transition_m_=transition;change_begin_m_=length_m;
+        const double half_width=std::sqrt(std::min(
+            project(route[i+1].leftBound3d().basicLineString(),target_projection.point.head<2>()).squared_distance,
+            project(route[i+1].rightBound3d().basicLineString(),target_projection.point.head<2>()).squared_distance));
+        reference_completion_lateral_m_=std::max(parameters_.completion_lateral_m,std::min(.5,
+            half_width-parameters_.vehicle_half_width_m-parameters_.vehicle_front_m*std::sin(parameters_.completion_heading_rad)));
+
         waiting_path_=message;double waiting_length=length_m;
         for(double d=parameters_.sample_step_m;d<=source_length && waiting_length<planning_length_m_;d+=parameters_.sample_step_m) {
           const auto q=sample(source,source_s,d);appendLine(waiting_path_,{{q.x,q.y,q.z}},0,waiting_length);
@@ -529,6 +569,7 @@ class HighwaySuhyeon {
   std::vector<LaneSpan> reference_spans_;Message maneuver_,waiting_path_,target_path_;
   bool change_window_exhausted_=false,reference_lane_change_=false;double reference_handover_m_=0,handover_m_=0,transition_m_=0,change_begin_m_=0,gap_since_=-1;
   double reference_change_speed_mps_=0,waiting_stop_station_m_=0;
+  double reference_completion_lateral_m_=.2,maneuver_completion_lateral_m_=.2;
   std::size_t reference_end_index_=0;lanelet::Id target_lane_id_=0;unsigned completed_changes_=0;
   std::uint32_t blocking_id_=0;std::string gap_reason_="",mode_;
   node_pipeline::Visualizer<visualization_msgs::Marker> motion_visualizer_{"suhyeon_object_motion"};
