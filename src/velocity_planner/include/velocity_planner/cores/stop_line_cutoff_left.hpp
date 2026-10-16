@@ -71,32 +71,22 @@ class StopLineCutoffLeft {
       return {std::move(output),tf};
     }
 
-    if (stop_station_m < parameters.y_m) {
-      for (auto& point : output.points) {
-        point.velocity = 0;
-        point.acceleration = 0;
-      }
-      return {std::move(output), tf};
-    }
-
-    const double start_station_m = stop_station_m - parameters.y_m;
-    const auto upper = std::upper_bound(station.begin(), station.end(), start_station_m);
-    const std::size_t right = upper - station.begin();
-    const std::size_t left = right - 1;
-    const double ratio = (start_station_m - station[left]) / (station[right] - station[left]);
-    const double start_velocity_mps = path.points[left].velocity +
-        ratio * (path.points[right].velocity - path.points[left].velocity);
+    const double response = parameters.z_mps2 * parameters.stop_response_time_sec;
     for (std::size_t i = 0; i < output.points.size(); ++i) {
       auto& point = output.points[i];
-      if (station[i] >= stop_station_m) {
+      const double remaining_m = stop_station_m - station[i];
+      if (remaining_m <= parameters.stop_position_tolerance_m) {
         point.velocity = 0;
         point.acceleration = 0;
-      } else if (station[i] >= start_station_m) {
-        const double limit = start_velocity_mps * (stop_station_m - station[i]) / parameters.y_m;
+      } else if (remaining_m <= parameters.y_m) {
+        // d = v^2/(2a) + v*T: retain forward motion until the stop target,
+        // with response distance and a smooth low-speed approach near the line.
+        const double braking = 2 * parameters.z_mps2 * remaining_m;
+        const double limit = braking / (std::sqrt(response * response + braking) + response);
         if (limit < point.velocity) {
           point.velocity = limit;
           point.acceleration = std::min(point.acceleration,
-              -start_velocity_mps * point.velocity / parameters.y_m);
+              -parameters.z_mps2 * limit / (limit + response));
         }
       }
     }

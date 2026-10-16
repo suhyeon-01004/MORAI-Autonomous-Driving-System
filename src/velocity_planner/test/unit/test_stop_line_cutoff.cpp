@@ -48,7 +48,7 @@ interfaces::CompetitionVehicleStatus makeStatus(double speed_mps = 5) {
 }
 }  // namespace
 
-TEST(StopLineCutoff, FirstContactAndLinearProfilePreserveGeometryAndTf) {
+TEST(StopLineCutoff, FirstContactAndDistanceProfilePreserveGeometryAndTf) {
   auto path = makePath();
   path.points[2].velocity = 12;
   velocity_planner::StopLineState state(makeParameters());
@@ -60,9 +60,9 @@ TEST(StopLineCutoff, FirstContactAndLinearProfilePreserveGeometryAndTf) {
   ASSERT_EQ(path.points.size(), output.first.points.size());
   EXPECT_EQ(1, state.stop_line_id);
   EXPECT_DOUBLE_EQ(10, output.first.points[0].velocity);
-  EXPECT_DOUBLE_EQ(12, output.first.points[2].velocity);
-  EXPECT_DOUBLE_EQ(6, output.first.points[3].velocity);
-  EXPECT_DOUBLE_EQ(-7.2, output.first.points[3].acceleration);
+  EXPECT_NEAR(std::sqrt(69.0)-3, output.first.points[2].velocity, 1e-12);
+  EXPECT_NEAR(std::sqrt(39.0)-3, output.first.points[3].velocity, 1e-12);
+  EXPECT_NEAR(-3*(std::sqrt(39.0)-3)/std::sqrt(39.0), output.first.points[3].acceleration, 1e-12);
   for (std::size_t i = 4; i < path.points.size(); ++i)
     EXPECT_DOUBLE_EQ(0, output.first.points[i].velocity);
   for (std::size_t i = 0; i < path.points.size(); ++i) {
@@ -73,15 +73,17 @@ TEST(StopLineCutoff, FirstContactAndLinearProfilePreserveGeometryAndTf) {
   EXPECT_EQ(tf, output.second);
 }
 
-TEST(StopLineCutoff, ShortApproachOverwritesEveryPointWithZero) {
+TEST(StopLineCutoff, ApproachInsideProfileRangeKeepsMovingUntilTheStopTarget) {
   auto parameters = makeParameters();
   parameters.y_m = 21;
   velocity_planner::StopLineState state(parameters);
   velocity_planner::StopLineCutoffStraight core(state);
   const auto output = core.process(makePath(), makeLight(interfaces::TrafficLight::RED, 1), makeStatus(), {});
-  for (const auto& point : output.first.points) {
-    EXPECT_DOUBLE_EQ(0, point.velocity);
-    EXPECT_DOUBLE_EQ(0, point.acceleration);
+  EXPECT_GT(output.first.points.front().velocity, 0);
+  EXPECT_NEAR(std::sqrt(129.0)-3, output.first.points.front().velocity, 1e-12);
+  for (std::size_t i=4;i<output.first.points.size();++i) {
+    EXPECT_DOUBLE_EQ(0, output.first.points[i].velocity);
+    EXPECT_DOUBLE_EQ(0, output.first.points[i].acceleration);
   }
 }
 
@@ -222,7 +224,7 @@ TEST(StopLineCutoff, MissingGeometricContactLeavesUnlatchedPathUnchanged) {
   EXPECT_FALSE(state.stopping);
 }
 
-TEST(StopLineCutoff, InterpolatesTheOriginalSpeedAtProfileStart) {
+TEST(StopLineCutoff, DistanceLimitDoesNotDependOnAnInterpolatedApproachSpeed) {
   auto parameters = makeParameters();
   parameters.y_m = 12;
   velocity_planner::StopLineState state(parameters);
@@ -231,8 +233,8 @@ TEST(StopLineCutoff, InterpolatesTheOriginalSpeedAtProfileStart) {
   path.points[2].velocity = 20;
   const auto output = core.process(path, makeLight(interfaces::TrafficLight::RED, 1), makeStatus(), {});
   EXPECT_DOUBLE_EQ(10, output.first.points[1].velocity);
-  EXPECT_NEAR(16.0 * 10 / 12, output.first.points[2].velocity, 1e-12);
-  EXPECT_NEAR(16.0 * 5 / 12, output.first.points[3].velocity, 1e-12);
+  EXPECT_NEAR(std::sqrt(69.0)-3, output.first.points[2].velocity, 1e-12);
+  EXPECT_NEAR(std::sqrt(39.0)-3, output.first.points[3].velocity, 1e-12);
 }
 
 TEST(StopLineCutoff, UsesPathArcLengthOnACurve) {
@@ -250,8 +252,8 @@ TEST(StopLineCutoff, UsesPathArcLengthOnACurve) {
   }
   const auto output = core.process(path, makeLight(interfaces::TrafficLight::RED, 1), makeStatus(), {});
   EXPECT_DOUBLE_EQ(10, output.first.points[0].velocity);
-  EXPECT_DOUBLE_EQ(8, output.first.points[1].velocity);
-  EXPECT_DOUBLE_EQ(4, output.first.points[2].velocity);
+  EXPECT_NEAR(std::sqrt(129.0)-3, output.first.points[1].velocity, 1e-12);
+  EXPECT_NEAR(std::sqrt(69.0)-3, output.first.points[2].velocity, 1e-12);
   EXPECT_DOUBLE_EQ(0, output.first.points[3].velocity);
 }
 
@@ -351,7 +353,8 @@ TEST(StopLineCutoff, AdjacentAvoidanceLaneStillDetectsTheApproachStopLine) {
     const auto output=turn_left?left.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{}):
         straight.process(path,makeLight(interfaces::TrafficLight::RED,1),makeStatus(),{});
     EXPECT_TRUE(state.stopping);
-    for(const auto& point:output.first.points)EXPECT_DOUBLE_EQ(point.velocity,0);
+    EXPECT_GT(output.first.points.front().velocity,0);
+    EXPECT_DOUBLE_EQ(output.first.points.back().velocity,0);
     EXPECT_EQ(path.points.front().pose,output.first.points.front().pose);
   }
 }
@@ -436,4 +439,46 @@ TEST(StopLineCutoff, UnknownSignalAlsoSlowsOnlyForAContactingStopLine) {
   for (auto& point : path.points) point.pose.pose.position.y = 0;
   EXPECT_NEAR(40.0 / 3.6, core.process(path, makeLight(interfaces::TrafficLight::UNKNOWN, 2), makeStatus(), {}).first.points.front().velocity, 1e-9);
   EXPECT_FALSE(state.stopping);
+}
+
+TEST(StopLineCutoff, EarlyRedMaintainsPositiveApproachSpeedAndHoldsAtTheTarget) {
+ for(bool turn_left : {false,true}) {
+  auto p=makeParameters();p.y_m=100;p.stop_lines={{1, {{{55,-2}},{{55,2}}}}};
+  velocity_planner::StopLineState state(p);
+  velocity_planner::StopLineCutoffStraight straight(state);velocity_planner::StopLineCutoffLeft left(state);
+  double previous=60.0/3.6;
+  for(double x : {0.,20.,40.,49.7,49.9}) {
+   auto path=makePath(55);for(auto& point:path.points){point.pose.pose.position.x+=x;point.velocity=60.0/3.6;}
+   const auto red=makeLight(interfaces::TrafficLight::RED,1+x);
+   const auto output=turn_left?left.process(path,red,makeStatus(),{}).first:straight.process(path,red,makeStatus(),{}).first;
+   EXPECT_TRUE(state.stopping);EXPECT_LE(output.points.front().velocity,previous);
+   if(x<49.8)EXPECT_GT(output.points.front().velocity,0);else EXPECT_DOUBLE_EQ(output.points.front().velocity,0);
+   EXPECT_DOUBLE_EQ(output.points.back().velocity,0);
+   EXPECT_EQ(output.points.front().pose,path.points.front().pose);
+   previous=output.points.front().velocity;
+  }
+ }
+}
+
+TEST(StopLineCutoff, EarlyRedVehicleResponseReachesTheStopLineOffsetBeforeRest) {
+ for(bool turn_left : {false,true}) {
+  auto p=makeParameters();p.y_m=100;p.intersection_speed_mps=40.0/3.6;
+  p.stop_lines={{1, {{{55,-2}},{{55,2}}}}};
+  velocity_planner::StopLineState state(p);
+  velocity_planner::StopLineCutoffStraight straight(state);velocity_planner::StopLineCutoffLeft left(state);
+  double x=0,speed=60.0/3.6;bool stopped=false;
+  for(unsigned tick=0;tick<1200;++tick) {
+   auto path=makePath(55);path.header.stamp.fromSec(1+tick*.05);
+   for(auto& point:path.points){point.pose.pose.position.x+=x;point.velocity=60.0/3.6;}
+   auto red=makeLight(interfaces::TrafficLight::RED,1+tick*.05);
+   const auto output=turn_left?left.process(path,red,makeStatus(speed),{}).first:straight.process(path,red,makeStatus(speed),{}).first;
+   const double target=output.points.front().velocity;
+   // Bounded vehicle response with a 0.5-second speed response time; no instantaneous tracking.
+   const double next=std::max(0.,speed+.05*std::max(-3.,std::min(2.,(target-speed)/.5)));
+   x+=.05*(speed+next)/2;speed=next;
+   if(target==0 && speed<.03){stopped=true;break;}
+  }
+  EXPECT_TRUE(stopped);EXPECT_GT(x,49);EXPECT_LT(x,50.3);
+  EXPECT_GT(55-x-3.845008,.8); // Front bumper remains ahead of the rear-axle reference and behind the line.
+ }
 }

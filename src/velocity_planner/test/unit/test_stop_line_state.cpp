@@ -120,3 +120,14 @@ TEST(StopLineStateLoader, LoadsIntersectionApproachCoefficientsAndRejectsInvalid
        "intersection_before_m: -1\n", "intersection_after_m: .inf\n", "intersection_deceleration_mps2: 0\n"})
     EXPECT_THROW(velocity_planner::loadStopLineStateParameters(asset.parameters(base + value)), std::invalid_argument);
 }
+
+TEST(StopLineStateLoader, StopProfileResponseAndToleranceAreValidated) {
+ const MapAsset asset("<osm>"+nodes+line+"</osm>");
+ const std::string base="x_m: 5\ny_m: 100\nz_mps2: 3\nn_frames: 3\n";
+ const auto p=velocity_planner::loadStopLineStateParameters(asset.parameters(base+
+     "stop_response_time_sec: 0.8\nstop_position_tolerance_m: 0.15\n"));
+ EXPECT_DOUBLE_EQ(.8,p.stop_response_time_sec);EXPECT_DOUBLE_EQ(.15,p.stop_position_tolerance_m);
+ for(const auto& value:{"stop_response_time_sec: 0\n","stop_response_time_sec: .inf\n",
+     "stop_position_tolerance_m: -1\n","stop_position_tolerance_m: .nan\n"})
+  EXPECT_THROW(velocity_planner::loadStopLineStateParameters(asset.parameters(base+value)),std::invalid_argument);
+}

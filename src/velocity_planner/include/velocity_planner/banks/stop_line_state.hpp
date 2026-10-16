@@ -16,6 +16,8 @@ struct StopLineStateParameters {
   double z_mps2 = 3.0;
   int n_frames = 3;
   double stop_timeout_sec = 100.0;
+  double stop_response_time_sec = 1.0;
+  double stop_position_tolerance_m = 0.2;
   double intersection_speed_mps = 0.0;
   double intersection_before_m = 25.0;
   double intersection_after_m = 40.0;

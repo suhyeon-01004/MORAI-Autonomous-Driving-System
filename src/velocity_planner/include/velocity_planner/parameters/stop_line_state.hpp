@@ -27,6 +27,11 @@ inline StopLineStateParameters loadStopLineStateParameters(const node_pipeline::
   result.x_m = params.number("x_m");
   result.y_m = params.number("y_m");
   result.z_mps2 = params.number("z_mps2");
+  if (params.has("stop_response_time_sec")) result.stop_response_time_sec = params.number("stop_response_time_sec");
+  if (params.has("stop_position_tolerance_m")) result.stop_position_tolerance_m = params.number("stop_position_tolerance_m");
+  if (!std::isfinite(result.stop_response_time_sec) || result.stop_response_time_sec <= 0 ||
+      !std::isfinite(result.stop_position_tolerance_m) || result.stop_position_tolerance_m < 0)
+    throw std::invalid_argument("invalid stop response time or position tolerance");
   const auto n_frames = params.integer("n_frames");
   if (params.has("stop_timeout_sec")) result.stop_timeout_sec = params.number("stop_timeout_sec");
   if (!std::isfinite(result.x_m) || result.x_m < 0 || !std::isfinite(result.y_m) || result.y_m <= 0 ||
