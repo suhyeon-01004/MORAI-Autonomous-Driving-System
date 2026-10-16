@@ -218,3 +218,32 @@ TEST(HighwaySuhyeon, RecordedEntryStopPositionRetainsForwardPath){
  ego.header.stamp.fromSec(2);path=core.process(ego,status,objects,route);
  ASSERT_GT(path.points.size(),20u);EXPECT_GT(path.points.front().velocity,0);EXPECT_LT(path.points.back().pose.pose.position.y,ego.pose.pose.position.y-30);
 }
+
+TEST(HighwaySuhyeon, ActualReturnLaneStillFitsAfterGapConfirmationAtSixtyKph) {
+ const std::string root=NP_PACKAGE_DIR;
+ auto params=pp::loadHighwaySuhyeonParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/highway_suhyeon.yaml",root));
+ pp::SharedMap shared(pp::loadSharedMapParameters(node_pipeline::ParamReader::fromFile(root+"/config/path_planner/parameters/shared_map.yaml",root)));
+ pp::HighwaySuhyeon core(params,shared);
+ const auto source=shared.map->laneletLayer.get(97876),target=shared.map->laneletLayer.get(97877);
+ const pp::Route route=lanelet::routing::LaneletPath({source,target});
+ nav_msgs::Odometry ego;ego.header.stamp.fromSec(1);
+ const auto start=source.centerline3d().front();ego.pose.pose.position.x=start.x();ego.pose.pose.position.y=start.y();
+ ego.pose.pose.orientation.z=-std::sqrt(.5);ego.pose.pose.orientation.w=std::sqrt(.5);
+ interfaces::CompetitionVehicleStatus status;status.velocity_x_mps=60.0/3.6;interfaces::Objects objects;
+ core.process(ego,status,objects,route);
+ ego.header.stamp.fromSec(1.6);ego.pose.pose.position.y-=status.velocity_x_mps*.6;
+ const auto result=core.process(ego,status,objects,route);
+ ASSERT_GT(result.points.size(),30u);
+ EXPECT_LT(result.points.back().pose.pose.position.x,72);
+ bool reached=false;const auto line=target.centerline3d().basicLineString();
+ for(const auto& point:result.points) {
+  const auto& p=point.pose.pose.position;
+  if(p.y < -320)continue;
+  for(std::size_t i=1;i<line.size();++i) {
+   const double dx=line[i].x()-line[i-1].x(),dy=line[i].y()-line[i-1].y();
+   const double t=std::max(0.,std::min(1.,((p.x-line[i-1].x())*dx+(p.y-line[i-1].y())*dy)/(dx*dx+dy*dy)));
+   if(std::hypot(p.x-line[i-1].x()-t*dx,p.y-line[i-1].y()-t*dy)<.05)reached=true;
+  }
+ }
+ EXPECT_TRUE(reached);
+}

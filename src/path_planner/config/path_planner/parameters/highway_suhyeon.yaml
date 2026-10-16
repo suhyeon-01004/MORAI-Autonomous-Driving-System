@@ -3,7 +3,7 @@ sample_step_m: 0.5
 cruise_speed_mps: 27.77777777777778
 transition_length_m: 35
 maximum_curvature_per_m: 0.12
-maximum_lateral_acceleration_mps2: 1.0
+maximum_lateral_acceleration_mps2: 2.0
 maximum_lane_offset_m: 6
 maximum_join_gap_m: 1.5
 vehicle_front_m: 3.845008
@@ -18,11 +18,11 @@ following_gap_m: 8
 following_time_sec: 1
 stopping_deceleration_mps2: 3
 stop_buffer_m: 3
-mission_end_y_m: -245
+mission_end_y_m: -217.855
 mission_change_count: 3
 entry_speed_mps: 16.666666666666668
 rear_headway_sec: 1
 rear_clear_sec: 2
-highway_end_y_m: -332.6
+highway_end_y_m: -217.855
 acc_acceleration_mps2: 1
 acc_deceleration_mps2: 1.5
