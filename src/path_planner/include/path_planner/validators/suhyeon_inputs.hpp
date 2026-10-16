@@ -22,8 +22,8 @@ struct SuhyeonInputs {
                   std::vector<node_pipeline::Kind>& issues) const {
     checkFinite({status.velocity_x_mps, status.angular_velocity_x_radps,
                  status.angular_velocity_y_radps, status.angular_velocity_z_radps}, issues);
-    if (status.velocity_x_mps < 0.0)
-      issues.push_back(node_pipeline::Kind::OutRangeNegative);
+    // Measured body velocity is signed, including small negative values at rest.
+    // The planner Cores use its magnitude for forward-path planning.
   }
 
   void operator()(const interfaces::Objects& objects, const node_pipeline::HealthLimits&,

@@ -23,6 +23,9 @@ inline void nonnegative(std::initializer_list<double> values) {
 }  // namespace
 
 inline void validateParameters(const Parameters& parameters) {
+  parameter_detail::positive({parameters.stationary_hold_speed_mps, parameters.stationary_hold_brake});
+  if (parameters.stationary_hold_brake > parameters.longitudinal.maximum_brake_command)
+    throw std::invalid_argument("stationary_hold_brake exceeds maximum_brake_command");
   if (!std::isfinite(parameters.reference_history_length_m) ||
       parameters.reference_history_length_m < 0 || parameters.reference_history_length_m > 10)
     throw std::invalid_argument("reference_history_length_m must be between 0 and 10 m");
@@ -118,6 +121,8 @@ namespace control {
 inline autoware_ai_mpc::Parameters loadMoraiMpcParameters(const node_pipeline::ParamReader& params) {
   using autoware_ai_mpc::Parameters;
   Parameters p;
+  if (params.has("stationary_hold_speed_mps")) p.stationary_hold_speed_mps=params.number("stationary_hold_speed_mps");
+  if (params.has("stationary_hold_brake")) p.stationary_hold_brake=params.number("stationary_hold_brake");
   if (params.has("dynamic_zone_enabled")) p.dynamic_zone_enabled=params.flag("dynamic_zone_enabled");
   if (params.has("dynamic_zone_min_x_m")) p.dynamic_zone_min_x_m=params.number("dynamic_zone_min_x_m");
   if (params.has("dynamic_zone_max_x_m")) p.dynamic_zone_max_x_m=params.number("dynamic_zone_max_x_m");

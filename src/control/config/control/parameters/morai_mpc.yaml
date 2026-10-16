@@ -11,6 +11,8 @@ dynamic_zone_approach_m: 30.0
 reference_history_length_m: 4.0
 minimum_control_dt_sec: 0.005
 maximum_control_dt_sec: 0.1
+stationary_hold_speed_mps: 0.1
+stationary_hold_brake: 0.3
 lateral:
   ctrl_period: 0.03333333333333333
   enable_path_smoothing: false

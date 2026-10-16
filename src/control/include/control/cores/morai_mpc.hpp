@@ -157,6 +157,8 @@ struct Parameters {
   double reference_history_length_m = 4.0;
   double minimum_control_dt_sec = 0.005;
   double maximum_control_dt_sec = 0.10;
+  double stationary_hold_speed_mps = 0.1;
+  double stationary_hold_brake = 0.3;
 };
 
 constexpr double kPi = 3.14159265358979323846;
@@ -1196,6 +1198,10 @@ class MoraiMpc {
     command.steering = angle / autoware_ai_mpc::kBridgeSteeringLimitRad;
     command.accel = pedals.accel;
     command.brake = pedals.brake;
+    if (target_speed == 0.0 && std::abs(status.velocity_x_mps) <= parameters_.stationary_hold_speed_mps) {
+      command.accel = 0;
+      command.brake = std::max(command.brake, parameters_.stationary_hold_brake);
+    }
     if (emergency) {command.accel=0;command.brake=1;}
     return command;
   }

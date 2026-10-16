@@ -108,3 +108,24 @@ TEST(MoraiMpc, UnmatchableHeadingRetainsSteeringAndRecoversOnNextReference) {
   EXPECT_DOUBLE_EQ(core.calculate(reversed, 5, -0.08, -0.08), -0.08);
   EXPECT_TRUE(std::isfinite(core.calculate(forward, 5, 0, 0)));
 }
+
+TEST(MoraiMpc, HoldsBrakeAtZeroTargetAcrossSignedStandstillNoiseAndReleasesForPositiveTarget) {
+  control::autoware_ai_mpc::Parameters parameters;
+  control::MoraiMpc core(parameters);
+  auto path=arc(0);for(auto& point:path.points) point.velocity=0;
+  auto ego=origin();interfaces::CompetitionVehicleStatus status;
+  for(int i=0;i<40;++i) {
+    path.header.stamp.fromSec(1+i/30.0);
+    status.velocity_x_mps=i%2 ? -0.005 : 0.005;
+    ego.twist.twist.linear.x=status.velocity_x_mps;
+    const auto command=core.process(path,ego,status);
+    EXPECT_DOUBLE_EQ(command.accel,0);
+    EXPECT_GE(command.brake,parameters.stationary_hold_brake);
+    EXPECT_LE(command.brake,parameters.longitudinal.maximum_brake_command);
+  }
+  path.header.stamp.fromSec(3);status.velocity_x_mps=0;ego.twist.twist.linear.x=0;
+  for(auto& point:path.points) point.velocity=5;
+  const auto released=core.process(path,ego,status);
+  EXPECT_GT(released.accel,0);
+  EXPECT_DOUBLE_EQ(released.brake,0);
+}
