@@ -1,0 +1,403 @@
+{
+  "completed_at": "2026-10-27T02:30:51.839850+09:00",
+  "best_pt": "/home/stier/traffic_light_training_fine_tuning/round2_20261026/training_runs/yolo11m_weather_v2/weights/best.pt",
+  "onnx": "/home/stier/traffic_light_training_fine_tuning/round2_20261026/training_runs/yolo11m_weather_v2/weights/best.onnx",
+  "preparation": {
+    "counts": {
+      "train/foggy": 2406,
+      "val/foggy": 265,
+      "train/sunny": 1682,
+      "test/sunny": 358,
+      "test/foggy": 286,
+      "val/sunny": 423,
+      "train/legacy": 3023,
+      "val/legacy": 322,
+      "test/legacy": 319
+    },
+    "accepted_unique": 4217,
+    "rejected_unique": 1421,
+    "val_capture_groups": [
+      "TL01_foggy_13",
+      "TL02_sunny_13",
+      "TL03_foggy_13",
+      "TL04_sunny_13"
+    ],
+    "test_capture_groups": [
+      "TL01_sunny_15",
+      "TL02_foggy_15",
+      "TL03_sunny_15",
+      "TL04_foggy_15"
+    ],
+    "qa": "Full-frame target checks, 120 enlarged target-position checks, weakest-color/state sheets and temporal island exclusion",
+    "limits": "Not every frame manually reviewed; unresolved faint arrows are excluded. Holdouts share scene geometry but not capture sessions.",
+    "final_review": {
+      "excluded_test_images": 46,
+      "reason": "manual_review_unresolved_faint_arrow",
+      "training_data_changed": false
+    }
+  },
+  "metrics": {
+    "baseline": {
+      "combined": {
+        "precision": 0.5192071307411706,
+        "recall": 0.3697697156592044,
+        "map50": 0.4344750170689667,
+        "map50_95": 0.32433395681882227
+      },
+      "sunny": {
+        "precision": 0.6269038136936166,
+        "recall": 0.36224089635854345,
+        "map50": 0.3049153116531165,
+        "map50_95": 0.21478305532193256
+      },
+      "foggy": {
+        "precision": 0.591540404040404,
+        "recall": 0.6895138213243289,
+        "map50": 0.6461665511614011,
+        "map50_95": 0.4235765555618027
+      },
+      "approaches": [
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "0",
+          "images": 46,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "1",
+          "images": 35,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "2",
+          "images": 42,
+          "correct_rate": 0.6428571428571429,
+          "miss_rate": 0.35714285714285715,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "3",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "4",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL02",
+          "weather": "foggy",
+          "pose_index": "2",
+          "images": 47,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL02",
+          "weather": "foggy",
+          "pose_index": "3",
+          "images": 47,
+          "correct_rate": 0.8936170212765957,
+          "miss_rate": 0.10638297872340426,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL02",
+          "weather": "foggy",
+          "pose_index": "4",
+          "images": 47,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL03",
+          "weather": "sunny",
+          "pose_index": "0",
+          "images": 47,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL03",
+          "weather": "sunny",
+          "pose_index": "3",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL03",
+          "weather": "sunny",
+          "pose_index": "4",
+          "images": 47,
+          "correct_rate": 0.5106382978723404,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.48936170212765956,
+          "outside_detections": 23
+        },
+        {
+          "signal": "TL04",
+          "weather": "foggy",
+          "pose_index": "0",
+          "images": 11,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL04",
+          "weather": "foggy",
+          "pose_index": "2",
+          "images": 47,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL04",
+          "weather": "foggy",
+          "pose_index": "3",
+          "images": 40,
+          "correct_rate": 0.95,
+          "miss_rate": 0.05,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL04",
+          "weather": "foggy",
+          "pose_index": "4",
+          "images": 47,
+          "correct_rate": 0.0425531914893617,
+          "miss_rate": 0.9574468085106383,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        }
+      ]
+    },
+    "finetuned": {
+      "combined": {
+        "precision": 0.8866391806448539,
+        "recall": 0.7642365557555381,
+        "map50": 0.7781842606095686,
+        "map50_95": 0.661731505872746
+      },
+      "sunny": {
+        "precision": 0.9935506540169428,
+        "recall": 0.9933333333333333,
+        "map50": 0.9883333333333333,
+        "map50_95": 0.7645235001991952
+      },
+      "foggy": {
+        "precision": 0.9554542681567091,
+        "recall": 0.7066642084095095,
+        "map50": 0.7721989095071695,
+        "map50_95": 0.6987132053034406
+      },
+      "approaches": [
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "0",
+          "images": 46,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "1",
+          "images": 35,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "2",
+          "images": 42,
+          "correct_rate": 0.9761904761904762,
+          "miss_rate": 0.023809523809523808,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "3",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL01",
+          "weather": "sunny",
+          "pose_index": "4",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL02",
+          "weather": "foggy",
+          "pose_index": "2",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL02",
+          "weather": "foggy",
+          "pose_index": "3",
+          "images": 47,
+          "correct_rate": 0.9148936170212766,
+          "miss_rate": 0.0851063829787234,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL02",
+          "weather": "foggy",
+          "pose_index": "4",
+          "images": 47,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL03",
+          "weather": "sunny",
+          "pose_index": "0",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL03",
+          "weather": "sunny",
+          "pose_index": "3",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL03",
+          "weather": "sunny",
+          "pose_index": "4",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL04",
+          "weather": "foggy",
+          "pose_index": "0",
+          "images": 11,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL04",
+          "weather": "foggy",
+          "pose_index": "2",
+          "images": 47,
+          "correct_rate": 1.0,
+          "miss_rate": 0.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL04",
+          "weather": "foggy",
+          "pose_index": "3",
+          "images": 40,
+          "correct_rate": 0.95,
+          "miss_rate": 0.05,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        },
+        {
+          "signal": "TL04",
+          "weather": "foggy",
+          "pose_index": "4",
+          "images": 47,
+          "correct_rate": 0.0,
+          "miss_rate": 1.0,
+          "wrong_state_rate": 0.0,
+          "outside_detections": 0
+        }
+      ]
+    }
+  },
+  "runtime_deployed": false,
+  "limitations": "No fresh driving-bag evaluation yet. Capture groups are separate, but geometry overlaps. All-frame manual QA is not claimed. Final review excluded 46 unresolved faint-arrow test images without changing training data. At confidence 0.4, top-clipped Foggy TL02 pose 4 and TL04 pose 4 are still missed. Runtime and sensors were not changed.",
+  "export_check": {
+    "sample": "TL02_foggy_15_p2_0094.jpg",
+    "shape": [
+      1,
+      8,
+      33600
+    ],
+    "max_abs_difference_pt_onnx": 0.0015106201171875,
+    "allclose_rtol": 0.001,
+    "allclose_atol": 0.02,
+    "passed": true
+  },
+  "sha256": {
+    "best.pt": "cfd97811482f2ee3ab037e18e21700a2b2ffa2f73744cc0e187fe41a2acede37",
+    "best.onnx": "1039ff42ed2dc694f2053d7db84d64d7d6c5439c256724bb73c9f3bc977f6c64"
+  }
+}

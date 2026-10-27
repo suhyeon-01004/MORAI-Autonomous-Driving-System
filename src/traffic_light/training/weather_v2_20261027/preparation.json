@@ -1,0 +1,34 @@
+{
+  "counts": {
+    "train/foggy": 2406,
+    "val/foggy": 265,
+    "train/sunny": 1682,
+    "test/sunny": 358,
+    "test/foggy": 286,
+    "val/sunny": 423,
+    "train/legacy": 3023,
+    "val/legacy": 322,
+    "test/legacy": 319
+  },
+  "accepted_unique": 4217,
+  "rejected_unique": 1421,
+  "val_capture_groups": [
+    "TL01_foggy_13",
+    "TL02_sunny_13",
+    "TL03_foggy_13",
+    "TL04_sunny_13"
+  ],
+  "test_capture_groups": [
+    "TL01_sunny_15",
+    "TL02_foggy_15",
+    "TL03_sunny_15",
+    "TL04_foggy_15"
+  ],
+  "qa": "Full-frame target checks, 120 enlarged target-position checks, weakest-color/state sheets and temporal island exclusion",
+  "limits": "Not every frame manually reviewed; unresolved faint arrows are excluded. Holdouts share scene geometry but not capture sessions.",
+  "final_review": {
+    "excluded_test_images": 46,
+    "reason": "manual_review_unresolved_faint_arrow",
+    "training_data_changed": false
+  }
+}

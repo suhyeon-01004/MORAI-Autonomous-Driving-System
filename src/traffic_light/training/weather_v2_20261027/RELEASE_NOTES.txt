@@ -1,0 +1,35 @@
+YOLO11m weather fine-tuning, 2026-10-27
+
+Weights: ../../models/weather_v2_20261027/
+best.pt is the selected checkpoint; best.onnx is the fixed 1280x1280,
+batch-one ONNX opset-17 export. last.pt and epoch0..epoch29.pt preserve
+the training checkpoints. Fetch these files using git lfs pull.
+Class order: go, left_turn, prepare_stop, stop.
+
+This commit archives the new model. The runtime model path, 5 Hz setting,
+camera pose, FOV and sensor configuration are unchanged.
+
+Training: 30 epochs, starting from yolo11m_far_v1 best.pt.
+Accepted new images: 4217. Unresolved images were excluded.
+Train/validation/test were separated by capture condition, but share
+scene geometry. Legacy dataset samples were also included.
+46 ambiguous held-out faint-arrow images were excluded during final
+visual review; training images and weights were unchanged by that review.
+
+Foggy held-out metrics, baseline -> new:
+Precision: 0.591540 -> 0.955454
+Recall: 0.689514 -> 0.706664
+mAP50: 0.646167 -> 0.772199
+mAP50-95: 0.423577 -> 0.698713
+
+At confidence 0.4, top-clipped Foggy TL02 pose 4 and TL04 pose 4 remain
+missed. No fresh driving-bag evaluation has been performed for this model.
+Full-frame manual review of every image is not claimed.
+Red plus green is a left-turn candidate, not sufficient evidence by itself;
+unresolved arrow/reflection cases must be excluded from ground truth.
+
+Raw bags, images, labels and the HTML image gallery remain local under
+/home/stier/traffic_light_training_fine_tuning/round2_20261026/.
+Archived scripts expect that local directory layout and Python environment;
+they are provenance records, not a standalone dataset distribution.
+completion.json records metrics, export verification and SHA-256 checksums.

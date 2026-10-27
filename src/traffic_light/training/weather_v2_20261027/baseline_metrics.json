@@ -1,0 +1,172 @@
+{
+  "combined": {
+    "precision": 0.5192071307411706,
+    "recall": 0.3697697156592044,
+    "map50": 0.4344750170689667,
+    "map50_95": 0.32433395681882227
+  },
+  "sunny": {
+    "precision": 0.6269038136936166,
+    "recall": 0.36224089635854345,
+    "map50": 0.3049153116531165,
+    "map50_95": 0.21478305532193256
+  },
+  "foggy": {
+    "precision": 0.591540404040404,
+    "recall": 0.6895138213243289,
+    "map50": 0.6461665511614011,
+    "map50_95": 0.4235765555618027
+  },
+  "approaches": [
+    {
+      "signal": "TL01",
+      "weather": "sunny",
+      "pose_index": "0",
+      "images": 46,
+      "correct_rate": 0.0,
+      "miss_rate": 1.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL01",
+      "weather": "sunny",
+      "pose_index": "1",
+      "images": 35,
+      "correct_rate": 0.0,
+      "miss_rate": 1.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL01",
+      "weather": "sunny",
+      "pose_index": "2",
+      "images": 42,
+      "correct_rate": 0.6428571428571429,
+      "miss_rate": 0.35714285714285715,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL01",
+      "weather": "sunny",
+      "pose_index": "3",
+      "images": 47,
+      "correct_rate": 1.0,
+      "miss_rate": 0.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL01",
+      "weather": "sunny",
+      "pose_index": "4",
+      "images": 47,
+      "correct_rate": 1.0,
+      "miss_rate": 0.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL02",
+      "weather": "foggy",
+      "pose_index": "2",
+      "images": 47,
+      "correct_rate": 0.0,
+      "miss_rate": 1.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL02",
+      "weather": "foggy",
+      "pose_index": "3",
+      "images": 47,
+      "correct_rate": 0.8936170212765957,
+      "miss_rate": 0.10638297872340426,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL02",
+      "weather": "foggy",
+      "pose_index": "4",
+      "images": 47,
+      "correct_rate": 0.0,
+      "miss_rate": 1.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL03",
+      "weather": "sunny",
+      "pose_index": "0",
+      "images": 47,
+      "correct_rate": 0.0,
+      "miss_rate": 1.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL03",
+      "weather": "sunny",
+      "pose_index": "3",
+      "images": 47,
+      "correct_rate": 1.0,
+      "miss_rate": 0.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL03",
+      "weather": "sunny",
+      "pose_index": "4",
+      "images": 47,
+      "correct_rate": 0.5106382978723404,
+      "miss_rate": 0.0,
+      "wrong_state_rate": 0.48936170212765956,
+      "outside_detections": 23
+    },
+    {
+      "signal": "TL04",
+      "weather": "foggy",
+      "pose_index": "0",
+      "images": 11,
+      "correct_rate": 0.0,
+      "miss_rate": 1.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL04",
+      "weather": "foggy",
+      "pose_index": "2",
+      "images": 47,
+      "correct_rate": 0.0,
+      "miss_rate": 1.0,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL04",
+      "weather": "foggy",
+      "pose_index": "3",
+      "images": 40,
+      "correct_rate": 0.95,
+      "miss_rate": 0.05,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    },
+    {
+      "signal": "TL04",
+      "weather": "foggy",
+      "pose_index": "4",
+      "images": 47,
+      "correct_rate": 0.0425531914893617,
+      "miss_rate": 0.9574468085106383,
+      "wrong_state_rate": 0.0,
+      "outside_detections": 0
+    }
+  ]
+}
